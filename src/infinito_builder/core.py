@@ -77,7 +77,7 @@ def resolve(core=None):
 def _run(core_path, *args, stdin=None):
     proc = subprocess.run(
         [sys.executable, "-m", MODULE, *args],
-        cwd=core_path, input=stdin, capture_output=True, text=True,
+        cwd=core_path, input=stdin, capture_output=True, text=True, check=False,
     )
     if proc.returncode:
         raise CoreError(proc.stderr.strip() or f"{MODULE} exited {proc.returncode}")

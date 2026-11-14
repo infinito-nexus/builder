@@ -5,7 +5,7 @@ import yaml
 
 
 def _git(target, *args):
-    proc = subprocess.run(["git", *args], cwd=target, capture_output=True, text=True)
+    proc = subprocess.run(["git", *args], cwd=target, capture_output=True, text=True, check=False)
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
