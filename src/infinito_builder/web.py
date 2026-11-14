@@ -9,7 +9,7 @@ from wsgiref.simple_server import make_server
 import yaml
 
 from . import core
-from .fields import coerce
+from .fields import applies, coerce
 from .snippet import inventory_snippet
 
 BRAND = "/_infinito/cdn/roles/web-app-cst-brand/latest/v1/"
@@ -26,6 +26,8 @@ def manifest_from_form(schema, form):
     """
     manifest = {}
     for field in schema:
+        if not applies(field, manifest.get("kind")):
+            continue
         values = form.get(field["name"], [])
         if field.get("multiple") and not field.get("choices"):
             values = [line for value in values for line in value.splitlines()]
@@ -50,7 +52,8 @@ def _control(field, value):
     if choices:
         options = "" if field.get("default") else '<option value=""></option>'
         options += "".join(
-            f'<option{" selected" if c == value else ""}>{html.escape(c)}</option>' for c in choices
+            f'<option value="{html.escape(c)}"{" selected" if c == value else ""}>{html.escape(c)}</option>'
+            for c in choices
         )
         return f'{label}<select id="{name}" name="{name}">{options}</select>'
     if field.get("multiple"):
@@ -59,6 +62,11 @@ def _control(field, value):
     kind = "number" if field.get("type") == "integer" else "text"
     shown = "" if value is None else html.escape(str(value))
     return f'{label}<input id="{name}" type="{kind}" name="{name}" value="{shown}">'
+
+
+def _kinds(field):
+    kinds = field.get("kinds")
+    return f' data-kinds="{html.escape(" ".join(kinds))}"' if kinds else ""
 
 
 def page(schema, values=None, errors=()):
@@ -71,7 +79,13 @@ def page(schema, values=None, errors=()):
     """
     values = values or {}
     controls = "".join(
-        f"<p>{_control(f, values.get(f['name'], f.get('default')))}</p>" for f in schema
+        f"<p{_kinds(f)}>{_control(f, values.get(f['name'], f.get('default')))}</p>" for f in schema
+    )
+    kinds = next((f.get("choices", []) for f in schema if f["name"] == "kind"), [])
+    hide = "".join(
+        f'form:has(#kind option[value="{html.escape(k)}"]:checked) '
+        f'p[data-kinds]:not([data-kinds~="{html.escape(k)}"]) {{ display: none; }}\n'
+        for k in kinds
     )
     problems = "".join(f"<li>{html.escape(e)}</li>" for e in errors)
     alert = f'<ul role="alert">{problems}</ul>' if problems else ""
@@ -83,6 +97,8 @@ def page(schema, values=None, errors=()):
 <title>Infinito.Nexus Builder</title>
 <link rel="stylesheet" href="{BRAND}tokens.css">
 <link rel="stylesheet" href="{BRAND}brand.css">
+<style>
+{hide}</style>
 </head>
 <body>
 <header class="brand-header">

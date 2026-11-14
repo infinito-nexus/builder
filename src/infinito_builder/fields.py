@@ -1,3 +1,13 @@
+def applies(field, kind):
+    """
+    Args:
+        field: one entry of the core skeleton schema.
+        kind: the chosen manifest kind, or None while none is chosen or the
+            core schema has no kinds.
+    """
+    return kind is None or kind in field.get("kinds", [kind])
+
+
 def coerce(field, raw):
     """Turn the raw text a user typed for one schema field into its value.
 

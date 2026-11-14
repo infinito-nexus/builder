@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 from . import core, load_manifest, manifest_from_compose
-from .fields import coerce
+from .fields import applies, coerce
 from .snippet import inventory_snippet
 from .web import serve
 
@@ -27,7 +27,10 @@ def cmd_new(args):
     if args.manifest:
         manifest = load_manifest(args.manifest)
     else:
-        manifest = {f["name"]: _ask(f) for f in core.schema(core_path)}
+        manifest = {}
+        for field in core.schema(core_path):
+            if applies(field, manifest.get("kind")):
+                manifest[field["name"]] = _ask(field)
         (target / MANIFEST).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     role = core.render(manifest, core_path, target / "ansible" / "roles", args.force)
     print(f"rendered {role}")
