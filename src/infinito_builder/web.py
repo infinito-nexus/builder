@@ -8,8 +8,8 @@ from wsgiref.simple_server import make_server
 
 import yaml
 
-from . import core
-from .fields import coerce
+from . import core, i18n
+from .fields import applies, coerce
 from .snippet import inventory_snippet
 
 BRAND = "/_infinito/cdn/roles/web-app-cst-brand/latest/v1/"
@@ -26,6 +26,8 @@ def manifest_from_form(schema, form):
     """
     manifest = {}
     for field in schema:
+        if not applies(field, manifest.get("kind")):
+            continue
         values = form.get(field["name"], [])
         if field.get("multiple") and not field.get("choices"):
             values = [line for value in values for line in value.splitlines()]
@@ -50,7 +52,8 @@ def _control(field, value):
     if choices:
         options = "" if field.get("default") else '<option value=""></option>'
         options += "".join(
-            f'<option{" selected" if c == value else ""}>{html.escape(c)}</option>' for c in choices
+            f'<option value="{html.escape(c)}"{" selected" if c == value else ""}>{html.escape(c)}</option>'
+            for c in choices
         )
         return f'{label}<select id="{name}" name="{name}">{options}</select>'
     if field.get("multiple"):
@@ -61,45 +64,72 @@ def _control(field, value):
     return f'{label}<input id="{name}" type="{kind}" name="{name}" value="{shown}">'
 
 
-def page(schema, values=None, errors=()):
+def _kinds(field):
+    kinds = field.get("kinds")
+    return f' data-kinds="{html.escape(" ".join(kinds))}"' if kinds else ""
+
+
+def _alternates(codes):
+    links = [f'<link rel="alternate" hreflang="{html.escape(c)}" href="/{html.escape(c)}/">' for c in codes]
+    return "\n".join([*links, '<link rel="alternate" hreflang="x-default" href="/">'])
+
+
+def page(schema, language, codes, values=None, errors=()):
     """Render the builder page: the form, and the errors of a failed render.
 
     Args:
         schema: the core skeleton schema.
+        language: the i18n.Language the page is rendered in.
+        codes: every served language code, linked as hreflang alternates.
         values: the values to prefill, by field name; defaults otherwise.
         errors: the error lines to show above the form.
     """
+    text = language.text
+    name = html.escape(text("site.name"))
+    code = html.escape(language.code)
+    heading = html.escape(text("page.heading"))
+    intro = html.escape(text("page.intro")).replace("{role}", "<code>web-app-cst</code>")
+    submit = html.escape(text("form.submit"))
     values = values or {}
     controls = "".join(
-        f"<p>{_control(f, values.get(f['name'], f.get('default')))}</p>" for f in schema
+        f"<p{_kinds(f)}>{_control(f, values.get(f['name'], f.get('default')))}</p>" for f in schema
+    )
+    kinds = next((f.get("choices", []) for f in schema if f["name"] == "kind"), [])
+    hide = "".join(
+        f'form:has(#kind option[value="{html.escape(k)}"]:checked) '
+        f'p[data-kinds]:not([data-kinds~="{html.escape(k)}"]) {{ display: none; }}\n'
+        for k in kinds
     )
     problems = "".join(f"<li>{html.escape(e)}</li>" for e in errors)
     alert = f'<ul role="alert">{problems}</ul>' if problems else ""
     return f"""<!DOCTYPE html>
-<html lang="en" dir="ltr">
+<html lang="{code}" dir="{html.escape(language.direction)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Infinito.Nexus Builder</title>
+<title>{name}</title>
+{_alternates(codes)}
 <link rel="stylesheet" href="{BRAND}tokens.css">
 <link rel="stylesheet" href="{BRAND}brand.css">
+<style>
+{hide}</style>
 </head>
 <body>
 <header class="brand-header">
 <svg class="brand-motif" data-motif="builder" viewBox="0 0 32 32" aria-hidden="true"><use href="{BRAND}motifs.svg#motif-builder"></use><use class="brand-motif-motion" href="{BRAND}motifs.svg#motif-builder-motion"></use></svg>
-<strong class="brand-logo">Infinito.Nexus Builder</strong>
+<strong class="brand-logo">{name}</strong>
 <svg class="brand-avatar" aria-hidden="true"><use href="{BRAND}beaver.svg#beaver"></use></svg>
 </header>
 <main>
-<h1>Make your app Infinito.Nexus compatible</h1>
-<p>Describe your application. You get a <code>web-app-cst</code> role for your repository, its manifest and the inventory snippet that tells Infinito.Nexus where to pull it from.</p>
+<h1>{heading}</h1>
+<p>{intro}</p>
 {alert}
-<form method="post" action="/render">
+<form method="post" action="/{code}/render">
 {controls}
-<p><button type="submit">Build role</button></p>
+<p><button type="submit">{submit}</button></p>
 </form>
 </main>
-<footer class="brand-footer"><p>Infinito.Nexus Builder</p></footer>
+<footer class="brand-footer"><p>{name}</p></footer>
 </body>
 </html>
 """
@@ -118,39 +148,55 @@ def _zip(manifest, core_path, render):
         return role.name, buffer.getvalue()
 
 
-def make_app(core_path, schema=None, render=core.render):
+def _route(served, path):
+    code, _, rest = path.lstrip("/").partition("/")
+    if code in served:
+        return served[code], rest
+    return served[i18n.SOURCE], path.lstrip("/")
+
+
+def make_app(core_path, schema=None, render=core.render, languages=None, locale=None):
     """Return the WSGI application of builder.infinito.nexus.
 
     Args:
         core_path: the core checkout whose skeleton renders the roles.
         schema: the core skeleton schema; read from core_path when omitted.
         render: the function that renders a manifest into a roles directory.
+        languages: core meta/languages.yml; read from core_path when omitted.
+        locale: the directory holding builder.yml and the catalogs; the
+            package's locale/ when omitted.
     """
     schema = schema if schema is not None else core.schema(core_path)
+    languages = languages if languages is not None else core.languages(core_path)
+    served = i18n.load(locale or i18n.LOCALE, languages)
+    codes = list(served)
 
     def app(environ, start_response):
-        method, path = environ.get("REQUEST_METHOD"), environ.get("PATH_INFO", "/")
+        method = environ.get("REQUEST_METHOD")
+        language, rest = _route(served, environ.get("PATH_INFO", "/"))
+        text = language.text
 
         def reply(status, body, content_type="text/html; charset=utf-8", extra=()):
             data = body.encode("utf-8") if isinstance(body, str) else body
             start_response(status, [("Content-Type", content_type), ("Content-Length", str(len(data))), *extra])
             return [data]
 
-        if path == "/" and method == "GET":
-            return reply("200 OK", page(schema))
-        if path != "/render" or method != "POST":
-            return reply("404 Not Found", "not found", "text/plain; charset=utf-8")
+        if rest == "" and method == "GET":
+            return reply("200 OK", page(schema, language, codes))
+        if rest != "render" or method != "POST":
+            return reply("404 Not Found", text("error.not_found"), "text/plain; charset=utf-8")
         if not environ.get("CONTENT_TYPE", "").startswith(FORM_TYPE):
-            return reply("415 Unsupported Media Type", "form data only", "text/plain; charset=utf-8")
+            return reply("415 Unsupported Media Type", text("error.form_only"), "text/plain; charset=utf-8")
         length = int(environ.get("CONTENT_LENGTH") or 0)
         if length > MAX_BODY:
-            return reply("413 Content Too Large", "request too large", "text/plain; charset=utf-8")
+            return reply("413 Content Too Large", text("error.too_large"), "text/plain; charset=utf-8")
         form = parse_qs(environ["wsgi.input"].read(length).decode("utf-8"), keep_blank_values=True)
         try:
             manifest = manifest_from_form(schema, form)
             name, data = _zip(manifest, core_path, render)
         except (ValueError, core.CoreError) as exc:
-            return reply("400 Bad Request", page(schema, _submitted(schema, form), str(exc).splitlines()))
+            values = _submitted(schema, form)
+            return reply("400 Bad Request", page(schema, language, codes, values, str(exc).splitlines()))
         disposition = ("Content-Disposition", f'attachment; filename="{name}.zip"')
         return reply("200 OK", data, "application/zip", [disposition])
 

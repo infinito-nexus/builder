@@ -16,6 +16,16 @@ SCHEMA = [
 ]
 
 
+LANGUAGES = {"en": {"name": "English", "native": "English", "direction": "ltr"}}
+BOTH = ["container", "static"]
+KIND_SCHEMA = [
+    {"name": "kind", "help": "Kind", "type": "string", "choices": BOTH, "default": "container", "kinds": BOTH},
+    {"name": "name", "help": "Name", "type": "string", "kinds": BOTH},
+    {"name": "port", "help": "Port", "type": "integer", "kinds": ["container"]},
+    {"name": "database", "help": "DB", "type": "string", "choices": ["postgres", "none"], "default": "none", "kinds": ["container"]},
+]
+
+
 def fake_render(manifest, core_path, roles_dir, force):
     if manifest.get("name") == "bad":
         raise core.CoreError("name: <script>bad</script>")
@@ -37,7 +47,7 @@ def call(app, method, path, body=b"", content_type="application/x-www-form-urlen
 
 class WebTest(unittest.TestCase):
     def setUp(self):
-        self.app = make_app("/nonexistent", SCHEMA, fake_render)
+        self.app = make_app("/nonexistent", SCHEMA, fake_render, LANGUAGES)
 
     def test_manifest_from_form_coerces_each_field(self):
         form = {"name": ["shop"], "port": ["8080"], "database": ["postgres"],
@@ -71,6 +81,26 @@ class WebTest(unittest.TestCase):
         self.assertIn(b"&lt;script&gt;bad&lt;/script&gt;", data)
         self.assertNotIn(b"<script>bad", data)
         self.assertIn(b'value="8080"', data)
+
+    def test_a_static_form_leaves_out_every_container_field(self):
+        form = {"kind": ["static"], "name": ["site"], "port": ["8080"], "database": ["postgres"]}
+        self.assertEqual(manifest_from_form(KIND_SCHEMA, form), {"kind": "static", "name": "site"})
+
+    def test_a_container_form_keeps_its_fields_and_defaults(self):
+        form = {"kind": ["container"], "name": ["shop"], "port": ["8080"]}
+        self.assertEqual(
+            manifest_from_form(KIND_SCHEMA, form),
+            {"kind": "container", "name": "shop", "port": 8080, "database": "none"},
+        )
+
+    def test_the_page_hides_the_fields_of_the_other_kind_without_javascript(self):
+        _, _, data = call(make_app("/nonexistent", KIND_SCHEMA, fake_render, LANGUAGES), "GET", "/")
+        self.assertIn(b'<p data-kinds="container"><label for="port">', data)
+        self.assertIn(
+            b'form:has(#kind option[value="static"]:checked) p[data-kinds]:not([data-kinds~="static"])',
+            data,
+        )
+        self.assertNotIn(b"<script", data)
 
     def test_rejects_upload_types_oversize_and_other_paths(self):
         self.assertEqual(call(self.app, "POST", "/render", b"x", "multipart/form-data")[0], "415 Unsupported Media Type")
