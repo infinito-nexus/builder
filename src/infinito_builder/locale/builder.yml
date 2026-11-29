@@ -1,0 +1,7 @@
+site.name: "Infinito.Nexus Builder"
+page.heading: "Make your app Infinito.Nexus compatible"
+page.intro: "Describe your application. You get a {role} role for your repository, its manifest and the inventory snippet that tells Infinito.Nexus where to pull it from."
+form.submit: "Build role"
+error.not_found: "not found"
+error.form_only: "form data only"
+error.too_large: "request too large"

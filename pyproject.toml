@@ -10,10 +10,13 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE.md" }
 authors = [{ name = "Kevin Veen-Birkenbach", email = "kevin@veen.world" }]
-dependencies = ["Jinja2>=3.1", "PyYAML>=6"]
+dependencies = ["Jinja2>=3.1.6", "PyYAML>=6"]
 
 [project.scripts]
 infinito-builder = "infinito_builder.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+infinito_builder = ["locale/*.yml", "locale/*/LC_MESSAGES/*.po"]

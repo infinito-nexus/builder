@@ -16,6 +16,7 @@ SCHEMA = [
 ]
 
 
+LANGUAGES = {"en": {"name": "English", "native": "English", "direction": "ltr"}}
 BOTH = ["container", "static"]
 KIND_SCHEMA = [
     {"name": "kind", "help": "Kind", "type": "string", "choices": BOTH, "default": "container", "kinds": BOTH},
@@ -46,7 +47,7 @@ def call(app, method, path, body=b"", content_type="application/x-www-form-urlen
 
 class WebTest(unittest.TestCase):
     def setUp(self):
-        self.app = make_app("/nonexistent", SCHEMA, fake_render)
+        self.app = make_app("/nonexistent", SCHEMA, fake_render, LANGUAGES)
 
     def test_manifest_from_form_coerces_each_field(self):
         form = {"name": ["shop"], "port": ["8080"], "database": ["postgres"],
@@ -93,7 +94,7 @@ class WebTest(unittest.TestCase):
         )
 
     def test_the_page_hides_the_fields_of_the_other_kind_without_javascript(self):
-        _, _, data = call(make_app("/nonexistent", KIND_SCHEMA, fake_render), "GET", "/")
+        _, _, data = call(make_app("/nonexistent", KIND_SCHEMA, fake_render, LANGUAGES), "GET", "/")
         self.assertIn(b'<p data-kinds="container"><label for="port">', data)
         self.assertIn(
             b'form:has(#kind option[value="static"]:checked) p[data-kinds]:not([data-kinds~="static"])',

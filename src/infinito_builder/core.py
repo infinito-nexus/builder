@@ -7,9 +7,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+import yaml
+
 CORE_URL = "https://github.com/infinito-nexus/core"
 SPARSE_FILE = "cli/contributing/role/skeleton/sparse.txt"
 MODULE = "cli.contributing.role.skeleton"
+LANGUAGES_FILE = "meta/languages.yml"
 TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -86,6 +89,10 @@ def _run(core_path, *args, stdin=None):
 
 def schema(core_path):
     return json.loads(_run(core_path, "schema"))
+
+
+def languages(core_path):
+    return yaml.safe_load((Path(core_path) / LANGUAGES_FILE).read_text(encoding="utf-8"))
 
 
 def render(manifest, core_path, roles_dir, force=False):
