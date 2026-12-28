@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from infinito_builder import core
-from infinito_builder.web import MAX_BODY, make_app, manifest_from_form
+from infinito_builder.web import MAX_BODY, make_app, manifest_from_form, page
 
 SCHEMA = [
     {"name": "name", "help": "Name", "type": "string"},
@@ -19,6 +19,8 @@ SCHEMA = [
 def fake_render(manifest, core_path, roles_dir, force):
     if manifest.get("name") == "bad":
         raise core.CoreError("name: <script>bad</script>")
+    if manifest.get("name") == "crash":
+        raise core.CoreError('Traceback:\n  File "/srv/core/render.py", line 3\nKeyError: inner')
     role = Path(roles_dir) / f"web-app-cst-{manifest['name']}"
     (role / "meta").mkdir(parents=True)
     (role / "meta" / "main.yml").write_text("galaxy_info: {}\n")
@@ -64,13 +66,54 @@ class WebTest(unittest.TestCase):
         self.assertIn("infinito-builder.yml", names)
         self.assertIn("inventory-snippet.yml", names)
 
-    def test_render_error_is_escaped_and_keeps_values(self):
-        body = urlencode({"name": "bad", "port": "8080"}).encode()
-        code, _, data = call(self.app, "POST", "/render", body)
+    def refused(self, **form):
+        with self.assertLogs("infinito_builder.web", "WARNING") as logs:
+            code, _, data = call(self.app, "POST", "/render", urlencode(form).encode())
         self.assertEqual(code, "400 Bad Request")
-        self.assertIn(b"&lt;script&gt;bad&lt;/script&gt;", data)
-        self.assertNotIn(b"<script>bad", data)
-        self.assertIn(b'value="8080"', data)
+        self.assertEqual(len(logs.output), 1)
+        return data.decode(), logs.output[0]
+
+    def test_error_lines_are_escaped(self):
+        shown = page(SCHEMA, errors=["<script>bad</script>"])
+        self.assertIn("&lt;script&gt;bad&lt;/script&gt;", shown)
+        self.assertNotIn("<script>bad", shown)
+
+    def test_render_error_names_the_field_and_keeps_values(self):
+        shown, logged = self.refused(name="bad", port="8080")
+        self.assertIn('<ul role="alert"><li>Invalid or already taken: Name</li></ul>', shown)
+        self.assertNotIn("script", shown)
+        self.assertIn('value="8080"', shown)
+        self.assertIn("name: <script>bad</script>", logged)
+
+    def test_inner_details_reach_the_log_and_not_the_visitor(self):
+        shown, logged = self.refused(name="crash")
+        for detail in ("Traceback", "/srv/core", "KeyError"):
+            self.assertNotIn(detail, shown)
+            self.assertIn(detail, logged)
+        self.assertIn('<ul role="alert"><li>The role could not be built.', shown)
+        self.assertEqual(len(logged.splitlines()), 1)
+
+    def test_a_port_that_is_no_number_is_refused_without_the_python_text(self):
+        shown, logged = self.refused(name="shop", port="many")
+        self.assertNotIn("invalid literal", shown)
+        self.assertIn("Invalid or already taken: Port", shown)
+        self.assertIn("invalid literal", logged)
+
+    def with_length(self, length):
+        def app(environ, start_response):
+            return self.app({**environ, "CONTENT_LENGTH": length}, start_response)
+
+        code, _, data = call(app, "POST", "/render", b"name=shop")
+        return code, data
+
+    def test_a_length_that_is_no_number_is_refused(self):
+        for length in ("-1", "many", "9" * 5000):
+            with self.subTest(length=length):
+                self.assertEqual(self.with_length(length), ("400 Bad Request", b"invalid form"))
+
+    def test_a_form_that_is_no_utf_8_is_refused(self):
+        code, _, data = call(self.app, "POST", "/render", b"name=\xff")
+        self.assertEqual((code, data), ("400 Bad Request", b"invalid form"))
 
     def test_rejects_upload_types_oversize_and_other_paths(self):
         self.assertEqual(call(self.app, "POST", "/render", b"x", "multipart/form-data")[0], "415 Unsupported Media Type")
