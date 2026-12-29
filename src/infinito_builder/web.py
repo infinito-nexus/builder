@@ -1,5 +1,6 @@
 import html
 import io
+import logging
 import tempfile
 import zipfile
 from pathlib import Path
@@ -12,6 +13,7 @@ from . import core
 from .fields import coerce
 from .snippet import inventory_snippet
 
+LOG = logging.getLogger(__name__)
 BRAND = "/_infinito/cdn/roles/web-app-cst-brand/latest/v1/"
 MAX_BODY = 64 * 1024
 FORM_TYPE = "application/x-www-form-urlencoded"
@@ -30,7 +32,10 @@ def manifest_from_form(schema, form):
         if field.get("multiple") and not field.get("choices"):
             values = [line for value in values for line in value.splitlines()]
         raw = values if field.get("multiple") else (values[0] if values else "")
-        value = coerce(field, raw)
+        try:
+            value = coerce(field, raw)
+        except ValueError as exc:
+            raise ValueError(f"{field['name']}: {exc}") from None
         if value is not None:
             manifest[field["name"]] = value
     return manifest
@@ -118,6 +123,22 @@ def _zip(manifest, core_path, render):
         return role.name, buffer.getvalue()
 
 
+class Unreadable(Exception):
+    pass
+
+
+def _form(environ):
+    try:
+        length = int(environ.get("CONTENT_LENGTH") or 0)
+        if length > MAX_BODY:
+            raise Unreadable("413 Content Too Large", "request too large")
+        if length < 0:
+            raise ValueError(length)
+        return parse_qs(environ["wsgi.input"].read(length).decode("utf-8"), keep_blank_values=True)
+    except ValueError:
+        raise Unreadable("400 Bad Request", "invalid form") from None
+
+
 def make_app(core_path, schema=None, render=core.render):
     """Return the WSGI application of builder.infinito.nexus.
 
@@ -142,19 +163,36 @@ def make_app(core_path, schema=None, render=core.render):
             return reply("404 Not Found", "not found", "text/plain; charset=utf-8")
         if not environ.get("CONTENT_TYPE", "").startswith(FORM_TYPE):
             return reply("415 Unsupported Media Type", "form data only", "text/plain; charset=utf-8")
-        length = int(environ.get("CONTENT_LENGTH") or 0)
-        if length > MAX_BODY:
-            return reply("413 Content Too Large", "request too large", "text/plain; charset=utf-8")
-        form = parse_qs(environ["wsgi.input"].read(length).decode("utf-8"), keep_blank_values=True)
+        try:
+            form = _form(environ)
+        except Unreadable as exc:
+            return reply(*exc.args, "text/plain; charset=utf-8")
         try:
             manifest = manifest_from_form(schema, form)
             name, data = _zip(manifest, core_path, render)
         except (ValueError, core.CoreError) as exc:
-            return reply("400 Bad Request", page(schema, _submitted(schema, form), str(exc).splitlines()))
+            LOG.warning("no role was built, %s: %r", type(exc).__name__, str(exc))
+            return reply("400 Bad Request", page(schema, _submitted(schema, form), _problems(schema, str(exc))))
         disposition = ("Content-Disposition", f'attachment; filename="{name}.zip"')
         return reply("200 OK", data, "application/zip", [disposition])
 
     return app
+
+
+def _problems(schema, detail):
+    """
+    Args:
+        schema: the core skeleton schema.
+        detail: the error text, with a line that starts with "<field>:" for each refused field.
+
+    Returns:
+        the lines for the visitor, without a word of the detail.
+    """
+    lines = detail.splitlines()
+    refused = [f["help"] for f in schema if any(line.startswith(f"{f['name']}:") for line in lines)]
+    if not refused:
+        return ["The role could not be built. Please check your entries."]
+    return [f"Invalid or already taken: {label}" for label in refused]
 
 
 def _submitted(schema, form):
