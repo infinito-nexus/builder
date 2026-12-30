@@ -96,5 +96,5 @@ def languages(core_path):
 
 
 def render(manifest, core_path, roles_dir, force=False):
-    args = ["render", "--target", str(roles_dir)] + (["--force"] if force else [])
+    args = ["render", "--target", str(Path(roles_dir).absolute())] + (["--force"] if force else [])
     return Path(_run(core_path, *args, stdin=json.dumps(manifest)).strip())

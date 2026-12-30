@@ -8,6 +8,19 @@ def applies(field, kind):
     return kind is None or kind in field.get("kinds", [kind])
 
 
+def refused(schema, detail):
+    """
+    Args:
+        schema: the core skeleton schema.
+        detail: the error text, with a line that starts with "<field>:" for each refused field.
+
+    Returns:
+        the schema entries of the refused fields, in schema order.
+    """
+    lines = detail.splitlines()
+    return [f for f in schema if any(line.startswith(f"{f['name']}:") for line in lines)]
+
+
 def coerce(field, raw):
     """Turn the raw text a user typed for one schema field into its value.
 

@@ -6,11 +6,13 @@ from pathlib import Path
 import yaml
 
 from . import core, load_manifest, manifest_from_compose
-from .fields import applies, coerce
+from .compose import missing
+from .fields import applies, coerce, refused
 from .snippet import inventory_snippet
 from .web import serve
 
 MANIFEST = "infinito-builder.yml"
+SAME_REFUSALS = 3
 
 
 def _ask(field):
@@ -18,21 +20,67 @@ def _ask(field):
     hint = f" [{'/'.join(choices)}]" if choices else ""
     default = field.get("default")
     shown = ",".join(default) if isinstance(default, list) else default
-    return coerce(field, input(f"{field['help']}{hint}{f' ({shown})' if shown not in (None, '') else ''}: "))
+    listed = field.get("multiple") and not choices
+    if listed:
+        hint = " [one per line, an empty line ends the list]"
+    elif field.get("multiple"):
+        hint += " [separated by commas]"
+    prompt = f"{field['help']}{hint}{f' ({shown})' if shown not in (None, '') else ''}: "
+    while True:
+        try:
+            value = coerce(field, _lines(prompt) if listed else input(prompt))
+            _check(field, value)
+            return value
+        except ValueError as exc:
+            print(f"{field['name']}: {exc}", file=sys.stderr)
+
+
+def _lines(prompt):
+    lines = [input(prompt)]
+    while lines[-1].strip():
+        lines.append(input("> "))
+    return lines
+
+
+def _check(field, value):
+    if value is None and "default" not in field:
+        raise ValueError("required")
+    choices = field.get("choices")
+    unknown = [v for v in (value if isinstance(value, list) else [value]) if choices and v not in choices]
+    if unknown:
+        raise ValueError(f"{', '.join(map(str, unknown))} is not one of {', '.join(choices)}")
+
+
+def _wizard(core_path, target, force):
+    schema = core.schema(core_path)
+    manifest = {}
+    for field in schema:
+        if applies(field, manifest.get("kind")):
+            manifest[field["name"]] = _ask(field)
+    told, times = None, 0
+    while True:
+        (target / MANIFEST).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+        try:
+            return core.render(manifest, core_path, target / "ansible" / "roles", force)
+        except core.CoreError as exc:
+            again = [f for f in refused(schema, str(exc)) if f["name"] in manifest]
+            times = times + 1 if str(exc) == told else 1
+            told = str(exc)
+            if not again or times == SAME_REFUSALS:
+                print(f"the answers are kept in {target / MANIFEST}", file=sys.stderr)
+                raise
+            print(told, file=sys.stderr)
+        for field in again:
+            manifest[field["name"]] = _ask(field)
 
 
 def cmd_new(args):
     core_path = core.resolve(args.core)
     target = Path(args.target)
     if args.manifest:
-        manifest = load_manifest(args.manifest)
+        role = core.render(load_manifest(args.manifest), core_path, target / "ansible" / "roles", args.force)
     else:
-        manifest = {}
-        for field in core.schema(core_path):
-            if applies(field, manifest.get("kind")):
-                manifest[field["name"]] = _ask(field)
-        (target / MANIFEST).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
-    role = core.render(manifest, core_path, target / "ansible" / "roles", args.force)
+        role = _wizard(core_path, target, args.force)
     print(f"rendered {role}")
     print("inventory snippet (core requirement 046):")
     print(inventory_snippet(role, target))
@@ -44,9 +92,11 @@ def cmd_import(args):
     Path(args.output).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     print(f"wrote {args.output}")
     if "name" not in manifest:
-        print("no service publishes a port: name, image and port stay empty", file=sys.stderr)
-    for name in unmapped:
-        print(f"unmapped service: {name}", file=sys.stderr)
+        print("no application service publishes a port", file=sys.stderr)
+    for entry in unmapped:
+        print(f"unmapped: {entry}", file=sys.stderr)
+    if absent := missing(manifest):
+        print(f"still required, add to {args.output} before `new`: {', '.join(absent)}", file=sys.stderr)
 
 
 def cmd_serve(args):
@@ -76,6 +126,9 @@ def main(argv=None):
         args.func(args)
     except (core.CoreError, subprocess.CalledProcessError) as exc:
         print(exc, file=sys.stderr)
+        return 2
+    except EOFError:
+        print("the input ended before the last question", file=sys.stderr)
         return 2
     return 0
 

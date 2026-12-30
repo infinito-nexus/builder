@@ -11,7 +11,7 @@ Core owns the role format. The builder fills a manifest, `infinito-builder.yml`,
 ## Install
 
 ```sh
-pip install infinito-builder
+pip install git+https://github.com/infinito-nexus/builder
 ```
 
 ## Usage
@@ -22,11 +22,11 @@ infinito-builder new --manifest infinito-builder.yml
 infinito-builder new
 ```
 
-`import` maps the compose file onto a manifest and lists the services it could not map. `new` renders `ansible/roles/web-app-cst-<name>/` into the current repository and prints the inventory snippet that tells Infinito.Nexus where to pull the role from. Without `--manifest`, `new` first asks for the kind, `container` for an application image or `static` for a site of the Infinito.Nexus family on the shared brand kit, and then only for the fields of that kind.
+`import` maps the compose file onto a manifest and lists what it could not map and which required fields are still missing. A compose file never holds `description`, `homepage` and `license`: add them to `infinito-builder.yml` before you run `new --manifest`. `new` renders `ansible/roles/web-app-cst-<name>/` into the current repository and prints the inventory snippet that tells Infinito.Nexus where to pull the role from. Without `--manifest`, `new` first asks for the kind, `container` for an application image or `static` for a site of the Infinito.Nexus family on the shared brand kit, and then only for the fields of that kind.
 
 `infinito-builder serve` runs the web form of builder.infinito.nexus on <http://127.0.0.1:8000/>: the same fields, hidden without JavaScript where they do not belong to the chosen kind, answered with a zip of the role, its manifest and the inventory snippet. It accepts no uploads. Every language of core `meta/languages.yml` is served under `/<code>/`; the strings live in `src/infinito_builder/locale/builder.yml` with one catalog per language at `src/infinito_builder/locale/<code>/LC_MESSAGES/builder.po`, and an entry without a translation renders the English source.
 
-`--core v17.0.0` renders with that core release, `--core <path>` with a local core checkout; without it the latest release is used and cached under `~/.cache/infinito-builder/core/`.
+`--core <tag>` renders with that core release, `--core <path>` with a local core checkout; without it the latest release is used. Fetched releases are cached under `~/.cache/infinito-builder/core/`. The role skeleton is on the main branch of core since 19 December 2026. Releases tagged before that, `v17.0.0` among them, do not hold it and are refused; while the latest release is one of them, pass a checkout of core's main branch with `--core <path>`.
 
 ## Development
 

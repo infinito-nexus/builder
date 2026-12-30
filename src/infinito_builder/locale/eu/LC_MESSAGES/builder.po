@@ -31,12 +31,24 @@ msgctxt "builder:site.name"
 msgid "Infinito.Nexus Builder"
 msgstr ""
 
+msgctxt "builder:error.field_refused"
+msgid "Invalid or already taken: {field}"
+msgstr ""
+
 msgctxt "builder:page.heading"
 msgid "Make your app Infinito.Nexus compatible"
 msgstr ""
 
+msgctxt "builder:error.not_built"
+msgid "The role could not be built. Please check your entries."
+msgstr ""
+
 msgctxt "builder:error.form_only"
 msgid "form data only"
+msgstr ""
+
+msgctxt "builder:error.invalid_form"
+msgid "invalid form"
 msgstr ""
 
 msgctxt "builder:error.not_found"

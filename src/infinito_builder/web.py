@@ -1,5 +1,8 @@
 import html
 import io
+import logging
+import re
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -9,11 +12,13 @@ from wsgiref.simple_server import make_server
 import yaml
 
 from . import core, i18n
-from .fields import applies, coerce
+from .fields import applies, coerce, refused
 from .snippet import inventory_snippet
 
+LOG = logging.getLogger(__name__)
 BRAND = "/_infinito/cdn/roles/web-app-cst-brand/latest/v1/"
 MAX_BODY = 64 * 1024
+LENGTH = re.compile(rf"[0-9]{{1,{sys.int_info.str_digits_check_threshold}}}")
 FORM_TYPE = "application/x-www-form-urlencoded"
 
 
@@ -32,7 +37,10 @@ def manifest_from_form(schema, form):
         if field.get("multiple") and not field.get("choices"):
             values = [line for value in values for line in value.splitlines()]
         raw = values if field.get("multiple") else (values[0] if values else "")
-        value = coerce(field, raw)
+        try:
+            value = coerce(field, raw)
+        except ValueError as exc:
+            raise ValueError(f"{field['name']}: {exc}") from None
         if value is not None:
             manifest[field["name"]] = value
     return manifest
@@ -40,6 +48,7 @@ def manifest_from_form(schema, form):
 
 def _control(field, value):
     name = html.escape(field["name"])
+    kinds = _kinds(field)
     choices = field.get("choices")
     if choices and field.get("multiple"):
         boxes = "".join(
@@ -47,21 +56,21 @@ def _control(field, value):
             f'{" checked" if c in (value or []) else ""}> {html.escape(c)}</label> '
             for c in choices
         )
-        return f"<fieldset><legend>{html.escape(field['help'])}</legend>{boxes}</fieldset>"
-    label = f'<label for="{name}">{html.escape(field["help"])}</label><br>'
+        return f"<fieldset{kinds}><legend>{html.escape(field['help'])}</legend>{boxes}</fieldset>"
+    label = f'<p{kinds}><label for="{name}">{html.escape(field["help"])}</label><br>'
     if choices:
         options = "" if field.get("default") else '<option value=""></option>'
         options += "".join(
             f'<option value="{html.escape(c)}"{" selected" if c == value else ""}>{html.escape(c)}</option>'
             for c in choices
         )
-        return f'{label}<select id="{name}" name="{name}">{options}</select>'
+        return f'{label}<select id="{name}" name="{name}">{options}</select></p>'
     if field.get("multiple"):
         text = "\n".join(value or [])
-        return f'{label}<textarea id="{name}" name="{name}" rows="3">{html.escape(text)}</textarea>'
+        return f'{label}<textarea id="{name}" name="{name}" rows="3">{html.escape(text)}</textarea></p>'
     kind = "number" if field.get("type") == "integer" else "text"
     shown = "" if value is None else html.escape(str(value))
-    return f'{label}<input id="{name}" type="{kind}" name="{name}" value="{shown}">'
+    return f'{label}<input id="{name}" type="{kind}" name="{name}" value="{shown}"></p>'
 
 
 def _kinds(field):
@@ -91,13 +100,11 @@ def page(schema, language, codes, values=None, errors=()):
     intro = html.escape(text("page.intro")).replace("{role}", "<code>web-app-cst</code>")
     submit = html.escape(text("form.submit"))
     values = values or {}
-    controls = "".join(
-        f"<p{_kinds(f)}>{_control(f, values.get(f['name'], f.get('default')))}</p>" for f in schema
-    )
+    controls = "".join(_control(f, values.get(f["name"], f.get("default"))) for f in schema)
     kinds = next((f.get("choices", []) for f in schema if f["name"] == "kind"), [])
     hide = "".join(
         f'form:has(#kind option[value="{html.escape(k)}"]:checked) '
-        f'p[data-kinds]:not([data-kinds~="{html.escape(k)}"]) {{ display: none; }}\n'
+        f'[data-kinds]:not([data-kinds~="{html.escape(k)}"]) {{ display: none; }}\n'
         for k in kinds
     )
     problems = "".join(f"<li>{html.escape(e)}</li>" for e in errors)
@@ -148,6 +155,23 @@ def _zip(manifest, core_path, render):
         return role.name, buffer.getvalue()
 
 
+class Unreadable(Exception):
+    pass
+
+
+def _form(environ):
+    try:
+        declared = (environ.get("CONTENT_LENGTH") or "0").strip(" \t")
+        if not LENGTH.fullmatch(declared):
+            raise ValueError(declared)
+        length = int(declared)
+        if length > MAX_BODY:
+            raise Unreadable("413 Content Too Large", "error.too_large")
+        return parse_qs(environ["wsgi.input"].read(length).decode("utf-8"), keep_blank_values=True)
+    except ValueError:
+        raise Unreadable("400 Bad Request", "error.invalid_form") from None
+
+
 def _route(served, path):
     code, _, rest = path.lstrip("/").partition("/")
     if code in served:
@@ -179,28 +203,46 @@ def make_app(core_path, schema=None, render=core.render, languages=None, locale=
         def reply(status, body, content_type="text/html; charset=utf-8", extra=()):
             data = body.encode("utf-8") if isinstance(body, str) else body
             start_response(status, [("Content-Type", content_type), ("Content-Length", str(len(data))), *extra])
-            return [data]
+            return [] if method == "HEAD" else [data]
 
-        if rest == "" and method == "GET":
+        if rest == "" and method in ("GET", "HEAD"):
             return reply("200 OK", page(schema, language, codes))
         if rest != "render" or method != "POST":
             return reply("404 Not Found", text("error.not_found"), "text/plain; charset=utf-8")
         if not environ.get("CONTENT_TYPE", "").startswith(FORM_TYPE):
             return reply("415 Unsupported Media Type", text("error.form_only"), "text/plain; charset=utf-8")
-        length = int(environ.get("CONTENT_LENGTH") or 0)
-        if length > MAX_BODY:
-            return reply("413 Content Too Large", text("error.too_large"), "text/plain; charset=utf-8")
-        form = parse_qs(environ["wsgi.input"].read(length).decode("utf-8"), keep_blank_values=True)
+        try:
+            form = _form(environ)
+        except Unreadable as exc:
+            status, key = exc.args
+            return reply(status, text(key), "text/plain; charset=utf-8")
         try:
             manifest = manifest_from_form(schema, form)
             name, data = _zip(manifest, core_path, render)
         except (ValueError, core.CoreError) as exc:
-            values = _submitted(schema, form)
-            return reply("400 Bad Request", page(schema, language, codes, values, str(exc).splitlines()))
+            fields = refused(schema, str(exc))
+            detail = [field["name"] for field in fields] or str(exc)
+            LOG.warning("no role was built, %s: %r", type(exc).__name__, detail)
+            values, problems = _submitted(schema, form), _problems(fields, text)
+            return reply("400 Bad Request", page(schema, language, codes, values, problems))
         disposition = ("Content-Disposition", f'attachment; filename="{name}.zip"')
         return reply("200 OK", data, "application/zip", [disposition])
 
     return app
+
+
+def _problems(fields, text):
+    """
+    Args:
+        fields: the schema entries of the refused fields.
+        text: the string lookup of the language the page is rendered in.
+
+    Returns:
+        the lines for the visitor.
+    """
+    if not fields:
+        return [text("error.not_built")]
+    return [text("error.field_refused").replace("{field}", field["help"]) for field in fields]
 
 
 def _submitted(schema, form):

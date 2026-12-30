@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import shutil
 import tempfile
@@ -17,7 +18,25 @@ LANGUAGES = {
     "de": {"name": "German", "native": "Deutsch", "direction": "ltr"},
     "ar": {"name": "Arabic", "native": "العربية", "direction": "rtl"},
 }
-ENTRY = re.compile(r'^msgctxt "builder:([^"]+)"\nmsgid "((?:[^"\\]|\\.)*)"\nmsgstr "((?:[^"\\]|\\.)*)"$', re.M)
+STRING = r'((?:"(?:[^"\\]|\\.)*"(?:\n|\Z))+)'
+ENTRY = re.compile(rf'^msgctxt "builder:([^"]+)"\nmsgid {STRING}msgstr {STRING}', re.M)
+PLACEHOLDER = re.compile(r"\{\w+\}")
+
+
+def joined(lines):
+    return "".join(json.loads(line) for line in lines.splitlines())
+
+
+def faults(text, source):
+    entries = {key: (joined(msgid), joined(msgstr)) for key, msgid, msgstr in ENTRY.findall(text)}
+    found = sorted(entries.keys() ^ source.keys())
+    for key in entries.keys() & source.keys():
+        msgid, msgstr = entries[key]
+        if msgid != source[key]:
+            found.append(key)
+        elif msgstr and sorted(PLACEHOLDER.findall(msgstr)) != sorted(PLACEHOLDER.findall(msgid)):
+            found.append(key)
+    return found
 
 
 def get(app, path):
@@ -29,16 +48,30 @@ def get(app, path):
 
 
 class CatalogTest(unittest.TestCase):
-    def test_every_key_has_an_empty_entry_in_every_catalog(self):
+    def test_every_key_has_a_sound_entry_in_every_catalog(self):
         source = yaml.safe_load((LOCALE / "builder.yml").read_text(encoding="utf-8"))
         catalogs = sorted(LOCALE.glob("*/LC_MESSAGES/builder.po"))
         self.assertGreater(len(catalogs), 100)
         self.assertNotIn(i18n.SOURCE, [po.parts[-3] for po in catalogs])
         for po in catalogs:
             text = po.read_text(encoding="utf-8")
-            entries = {key: (msgid, msgstr) for key, msgid, msgstr in ENTRY.findall(text)}
-            self.assertEqual(entries, {key: (value, "") for key, value in source.items()}, po)
+            self.assertEqual(faults(text, source), [], po)
             self.assertIn(f'"Language: {po.parts[-3]}\\n"', text, po)
+
+    def test_a_translation_is_sound_while_it_keeps_the_placeholders(self):
+        source = {"a": "Invalid: {field}"}
+        entry = 'msgctxt "builder:a"\nmsgid "Invalid: {field}"\nmsgstr '
+        for msgstr, expected in (
+            ('""\n', []),
+            ('"{field} ist falsch"\n', []),
+            ('""\n"Falsch: "\n"{field}"\n', []),
+            ('"Falsch"\n', ["a"]),
+            ('"Falsch: {feld}"\n', ["a"]),
+        ):
+            with self.subTest(msgstr=msgstr):
+                self.assertEqual(faults(entry + msgstr, source), expected)
+        self.assertEqual(faults(entry + '""\n', {"a": "Other"}), ["a"])
+        self.assertEqual(faults("", source), ["a"])
 
 
 class RenderTest(unittest.TestCase):
