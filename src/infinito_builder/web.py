@@ -4,10 +4,12 @@ import logging
 import re
 import sys
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
+from socketserver import ThreadingMixIn
 from urllib.parse import parse_qs
-from wsgiref.simple_server import make_server
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import yaml
 
@@ -170,6 +172,8 @@ def _form(environ):
         return parse_qs(environ["wsgi.input"].read(length).decode("utf-8"), keep_blank_values=True)
     except ValueError:
         raise Unreadable("400 Bad Request", "error.invalid_form") from None
+    except TimeoutError:
+        raise Unreadable("408 Request Timeout", "error.invalid_form") from None
 
 
 def _route(served, path):
@@ -194,6 +198,7 @@ def make_app(core_path, schema=None, render=core.render, languages=None, locale=
     languages = languages if languages is not None else core.languages(core_path)
     served = i18n.load(locale or i18n.LOCALE, languages)
     codes = list(served)
+    one_render = threading.Lock()
 
     def app(environ, start_response):
         method = environ.get("REQUEST_METHOD")
@@ -218,7 +223,8 @@ def make_app(core_path, schema=None, render=core.render, languages=None, locale=
             return reply(status, text(key), "text/plain; charset=utf-8")
         try:
             manifest = manifest_from_form(schema, form)
-            name, data = _zip(manifest, core_path, render)
+            with one_render:
+                name, data = _zip(manifest, core_path, render)
         except (ValueError, core.CoreError) as exc:
             fields = refused(schema, str(exc))
             detail = [field["name"] for field in fields] or str(exc)
@@ -252,7 +258,29 @@ def _submitted(schema, form):
     }
 
 
+class Handler(WSGIRequestHandler):
+    timeout = 10
+
+
+class Server(ThreadingMixIn, WSGIServer):
+    daemon_threads = True
+
+
+def listen(app, host, port, handler):
+    """
+    Args:
+        app: the WSGI application.
+        host: the address to bind.
+        port: the port to bind; 0 takes a free one.
+        handler: the request handler, whose timeout ends a silent connection.
+
+    Returns:
+        the server, with a thread of its own for each connection.
+    """
+    return make_server(host, port, app, Server, handler)
+
+
 def serve(core_path, host, port):
-    with make_server(host, port, make_app(core_path)) as server:
+    with listen(make_app(core_path), host, port, Handler) as server:
         print(f"builder on http://{host}:{port}/")
         server.serve_forever()

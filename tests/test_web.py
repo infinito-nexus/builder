@@ -1,13 +1,25 @@
+import http.client
 import io
+import socket
 import sys
+import threading
+import time
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlencode
 
 from infinito_builder import core, i18n
-from infinito_builder.web import MAX_BODY, make_app, manifest_from_form, page
+from infinito_builder.web import (
+    MAX_BODY,
+    Handler,
+    listen,
+    make_app,
+    manifest_from_form,
+    page,
+)
 
 SCHEMA = [
     {"name": "name", "help": "Name", "type": "string"},
@@ -47,6 +59,15 @@ def call(app, method, path, body=b"", content_type="application/x-www-form-urlen
     }
     data = b"".join(app(environ, lambda s, h: status.update(code=s, headers=dict(h))))
     return status["code"], status["headers"], data
+
+
+class QuietHandler(Handler):
+    def log_message(self, *args):
+        pass
+
+
+class HastyHandler(QuietHandler):
+    timeout = 0.2
 
 
 class KindsParser(HTMLParser):
@@ -219,6 +240,49 @@ class WebTest(unittest.TestCase):
         self.assertEqual(call(self.app, "POST", "/render", b"x", "multipart/form-data")[0], "415 Unsupported Media Type")
         self.assertEqual(call(self.app, "POST", "/render", b"x" * (MAX_BODY + 1))[0], "413 Content Too Large")
         self.assertEqual(call(self.app, "GET", "/render")[0], "404 Not Found")
+
+
+class SilentVisitorTest(unittest.TestCase):
+    def setUp(self):
+        self.app = make_app("/nonexistent", SCHEMA, fake_render, LANGUAGES)
+
+    def connect(self, handler):
+        server = self.enterContext(listen(self.app, "127.0.0.1", 0, handler))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        silent = self.enterContext(socket.create_connection(server.server_address, timeout=5))
+        silent.sendall(
+            b"POST /render HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+            b"Content-Length: 100\r\n\r\n"
+        )
+        return server, silent
+
+    def test_a_visitor_who_never_sends_the_form_holds_up_nobody(self):
+        server, _ = self.connect(QuietHandler)
+        other = http.client.HTTPConnection(*server.server_address, timeout=5)
+        self.addCleanup(other.close)
+        other.request("GET", "/")
+        self.assertEqual(other.getresponse().status, 200)
+
+    def test_a_visitor_who_never_sends_the_form_is_let_go(self):
+        _, silent = self.connect(HastyHandler)
+        self.assertIn(b" 408 ", silent.makefile("rb").readline())
+
+    def test_only_one_role_is_built_at_a_time(self):
+        building, overlaps = threading.Lock(), []
+
+        def render(*args):
+            overlaps.append(not building.acquire(blocking=False))
+            time.sleep(0.05)
+            role = fake_render(*args)
+            if not overlaps[-1]:
+                building.release()
+            return role
+
+        app = make_app("/nonexistent", SCHEMA, render, LANGUAGES)
+        with ThreadPoolExecutor(4) as pool:
+            codes = list(pool.map(lambda _: call(app, "POST", "/render", b"name=shop")[0], range(4)))
+        self.assertEqual((codes, overlaps), (["200 OK"] * 4, [False] * 4))
 
 
 if __name__ == "__main__":
