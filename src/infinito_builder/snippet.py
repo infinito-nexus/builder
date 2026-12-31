@@ -19,13 +19,15 @@ def _without_login(url):
 
     Returns:
         The address without a password and a query, with the user only where
-        ssh needs one.
+        ssh needs one, and "" when a query and a login cannot be told apart.
     """
     scheme, sign, rest = url.partition("://")
     if not sign:
         return url
     host, slash, path = rest.partition("/")
     login, at, place = host.rpartition("@")
+    if "?" in login:
+        return ""
     user = login.partition(":")[0] + at if "ssh" in scheme.lower() else ""
     return f"{scheme}://{user}{place}{slash}{path}".partition("?")[0]
 

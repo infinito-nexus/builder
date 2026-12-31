@@ -1,6 +1,12 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from infinito_builder.compose import manifest_from_compose
+from infinito_builder import compose as importer
+
+
+def manifest_from_compose(compose):
+    return importer.manifest_from_compose(compose, "/nowhere")
 
 
 class ManifestFromComposeTest(unittest.TestCase):
@@ -143,6 +149,14 @@ class ManifestFromComposeTest(unittest.TestCase):
                 manifest, unmapped = self.import_app(volumes=[volume])
                 self.assertEqual((manifest["volumes"], unmapped), ([], [f"web volume {volume}"]))
 
+    def test_a_file_without_an_ending_is_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "Procfile").touch()
+            Path(folder, "files").mkdir()
+            service = {"ports": ["80:80"], "volumes": ["./Procfile:/app/Procfile", "./files:/files", "./later:/later"]}
+            manifest, unmapped = importer.manifest_from_compose({"services": {"web": service}}, folder)
+        self.assertEqual((manifest["volumes"], unmapped), (["/files", "/later"], ["web volume ./Procfile:/app/Procfile"]))
+
     def test_a_folder_the_app_writes_to_becomes_a_volume(self):
         volumes = ["./data:/data", "${PWD}/logs:/logs", "./up:/usr/src/app/up", "./es:/usr/share/es/data", "${UP}:/up",
                    "/srv/web:/files", "named:/etc/web:ro", {"type": "volume", "source": "v", "target": "/v"}]
@@ -163,7 +177,7 @@ class ManifestFromComposeTest(unittest.TestCase):
                 manifest_from_compose({"services": services})
 
     def test_a_broken_variable_is_named_without_its_text(self):
-        for item in ("PASSWORD: s3cret", {"TOKEN": "s3cret"}, {"URL": "http://a?b=s3cret"}):
+        for item in ("PASSWORD: s3cret", {"TOKEN": "s3cret"}, {"URL": "http://a?b=s3cret"}, ["TOKEN=s3cret"], 5):
             with self.subTest(item=item):
                 manifest, unmapped = self.import_app(environment=["discovery.type=single-node", item, "Strings:Main=Host=db"])
                 self.assertEqual(manifest["environment"], {"discovery.type": "single-node", "Strings:Main": "Host=db"})

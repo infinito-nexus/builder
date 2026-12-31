@@ -95,7 +95,7 @@ def cmd_new(args):
 
 def cmd_import(args):
     _free(Path(args.output), args.force)
-    manifest, unmapped = manifest_from_compose(load_manifest(args.compose))
+    manifest, unmapped = manifest_from_compose(load_manifest(args.compose), Path(args.compose).parent)
     Path(args.output).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     print(f"wrote {args.output}")
     if "name" not in manifest:

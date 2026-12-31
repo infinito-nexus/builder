@@ -1,5 +1,5 @@
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 DATABASE_IMAGES = {"postgres": "postgres", "postgresql": "postgres", "mariadb": "mariadb", "mysql": "mariadb",
                    "mysql-server": "mariadb", "percona": "mariadb", "percona-server": "mariadb"}
@@ -75,13 +75,14 @@ def _publishes(service):
 def _listed_environment(items):
     """
     Args:
-        items: the entries of the list form as text.
+        items: the entries of the list form.
 
     Returns:
         The text of each variable, None for one that comes from the shell,
         and None under "entry <place>" for an entry of another form.
     """
-    named = [item if VARIABLE.fullmatch(item) else f"entry {place}" for place, item in enumerate(items, 1)]
+    named = [item if isinstance(item, str) and VARIABLE.fullmatch(item) else f"entry {place}"
+             for place, item in enumerate(items, 1)]
     return {key: text if sign else None for key, sign, text in (item.partition("=") for item in named)}
 
 
@@ -94,7 +95,7 @@ def _environment(env):
         The text of each variable, None for one that comes from the shell.
     """
     if not isinstance(env, dict):
-        return _listed_environment([str(item) for item in env])
+        return _listed_environment(env)
     texts = {str(key): str(value).lower() if isinstance(value, bool) else str(value) for key, value in env.items()}
     return {**texts, **{str(key): None for key, value in env.items() if value is None}}
 
@@ -131,12 +132,13 @@ def _is_written(path):
     return path.name == "data" or path.parts[1:3] == ("usr", "src") and len(path.parts) > 4
 
 
-def _from_host(source, target, read_only):
+def _from_host(source, target, read_only, folder):
     """
     Args:
         source: the resolved source of a bind mount.
         target: the path in the container.
         read_only: whether the container may not write there.
+        folder: the folder of the compose file.
 
     Returns:
         Whether the mount brings a file or a system folder of the host, which
@@ -145,15 +147,15 @@ def _from_host(source, target, read_only):
     path, inside = PurePosixPath(source), PurePosixPath(target)
     system = path.is_absolute() and _is_system(path) or _is_system(inside) and not _is_written(inside)
     unnamed = not path.name or path.name.startswith((".", "~"))
-    return read_only or system or unnamed or bool(path.suffix or inside.suffix)
+    return read_only or system or unnamed or bool(path.suffix or inside.suffix) or Path(folder, source).is_file()
 
 
-def _volume(entry):
+def _volume(entry, folder):
     source, target, read_only, kind = _mount(entry)
     if kind not in (None, "bind", "volume") or not target.startswith("/") or "$" in target:
         return None
     bind = kind == "bind" or "/" in source or source.startswith((".", "~", "$"))
-    return None if bind and _from_host(source, target, read_only) else target
+    return None if bind and _from_host(source, target, read_only, folder) else target
 
 
 def missing(manifest):
@@ -251,24 +253,24 @@ def _environment_part(service):
     return {"environment": taken}, [f"environment {key}" for key in values if key not in taken]
 
 
-def _volume_part(service):
-    volumes = [(entry, _volume(entry)) for entry in service["volumes"]]
+def _volume_part(service, folder):
+    volumes = [(entry, _volume(entry, folder)) for entry in service["volumes"]]
     taken = [path for _, path in volumes if path is not None]
     return {"volumes": taken}, [f"volume {entry}" for entry, path in volumes if path is None]
 
 
-def _application(service):
+def _application(service, folder):
     """
     Args:
         service: the body of the application service.
+        folder: the folder of the compose file.
 
     Returns:
         (fields, unmapped): the manifest fields it fills, and what of it maps
         onto nothing.
     """
     fields, unmapped = {}, []
-    for part in (_image_part, _port_part, _volume_part, _environment_part):
-        filled, rest = part(service)
+    for filled, rest in (_image_part(service), _port_part(service), _volume_part(service, folder), _environment_part(service)):
         fields.update(filled)
         unmapped += rest
     known = MAPPED_KEYS | PLATFORM_KEYS
@@ -276,11 +278,12 @@ def _application(service):
     return fields, unmapped + [key for key in filled if key not in known]
 
 
-def manifest_from_compose(compose):
+def manifest_from_compose(compose, folder):
     """Map a parsed compose file onto a builder manifest.
 
     Args:
         compose: the compose file as parsed by yaml.safe_load.
+        folder: the folder it lies in, where a relative mount starts.
 
     Returns:
         (manifest, unmapped): the manifest dict and what maps onto nothing: the
@@ -305,5 +308,5 @@ def manifest_from_compose(compose):
     unmapped += ["include"] if compose.get("include") else []
     if app is None:
         return manifest, unmapped
-    fields, rest = _application(services[app])
+    fields, rest = _application(services[app], folder)
     return {**manifest, "name": app, **fields}, unmapped + [f"{app} {entry}" for entry in rest]

@@ -67,6 +67,8 @@ class SnippetTest(unittest.TestCase):
             ("ssh://git:pass@example.org/a.git", "ssh://git@example.org/a.git"),
             ("ftp://user:pass@example.org/a.git", "ftp://example.org/a.git"),
             ("https://example.org/a.git?private_token=x", "https://example.org/a.git"),
+            ("https://example.org?account=builder@example.net", "<git url of this repository>"),
+            ("https://user:pa?ss@example.org/a.git", "<git url of this repository>"),
         ):
             with self.subTest(remote=remote):
                 self.git("config", "remote.origin.url", remote)
