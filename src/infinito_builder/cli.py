@@ -51,7 +51,14 @@ def _check(field, value):
         raise ValueError(f"{', '.join(map(str, unknown))} is not one of {', '.join(choices)}")
 
 
+def _free(path, force):
+    if (path.exists() or path.is_symlink()) and not force:
+        raise FileExistsError(f"{path} exists; pass --force to replace it")
+
+
 def _wizard(core_path, target, force):
+    _free(target / MANIFEST, force)
+    target.mkdir(parents=True, exist_ok=True)
     schema = core.schema(core_path)
     manifest = {}
     for field in schema:
@@ -67,7 +74,7 @@ def _wizard(core_path, target, force):
             times = times + 1 if str(exc) == told else 1
             told = str(exc)
             if not again or times == SAME_REFUSALS:
-                print(f"the answers are kept in {target / MANIFEST}", file=sys.stderr)
+                print(f"correct the answers in {target / MANIFEST} and pass it with --manifest", file=sys.stderr)
                 raise
             print(told, file=sys.stderr)
         for field in again:
@@ -87,8 +94,8 @@ def cmd_new(args):
 
 
 def cmd_import(args):
-    compose = yaml.safe_load(Path(args.compose).read_text(encoding="utf-8")) or {}
-    manifest, unmapped = manifest_from_compose(compose)
+    _free(Path(args.output), args.force)
+    manifest, unmapped = manifest_from_compose(load_manifest(args.compose), Path(args.compose).parent)
     Path(args.output).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     print(f"wrote {args.output}")
     if "name" not in manifest:
@@ -110,11 +117,12 @@ def main(argv=None):
     new.add_argument("--manifest", help=f"manifest file; without it the wizard asks and writes {MANIFEST}")
     new.add_argument("--core", help="local core checkout or vX.Y.Z tag (default: latest tag)")
     new.add_argument("--target", default=".", help="application repository root")
-    new.add_argument("--force", action="store_true", help="replace an existing role directory")
+    new.add_argument("--force", action="store_true", help=f"replace an existing role directory and {MANIFEST}")
     new.set_defaults(func=cmd_new)
     imp = sub.add_parser("import", help="write a manifest from a compose file")
     imp.add_argument("compose", help="compose file")
     imp.add_argument("--output", default=MANIFEST, help="manifest file to write")
+    imp.add_argument("--force", action="store_true", help="replace an existing manifest file")
     imp.set_defaults(func=cmd_import)
     srv = sub.add_parser("serve", help="serve the builder web form locally")
     srv.add_argument("--core", help="local core checkout or vX.Y.Z tag (default: latest tag)")
@@ -124,8 +132,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         args.func(args)
-    except (core.CoreError, subprocess.CalledProcessError) as exc:
+    except (core.CoreError, subprocess.CalledProcessError, OSError, ValueError, yaml.YAMLError) as exc:
         print(exc, file=sys.stderr)
+        return 2
+    except RecursionError:
+        print("the file is nested too deeply, flatten it", file=sys.stderr)
         return 2
     except EOFError:
         print("the input ended before the last question", file=sys.stderr)
