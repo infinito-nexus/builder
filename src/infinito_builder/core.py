@@ -13,7 +13,7 @@ CORE_URL = "https://github.com/infinito-nexus/core"
 SPARSE_FILE = "cli/contributing/role/skeleton/sparse.txt"
 MODULE = "cli.contributing.role.skeleton"
 LANGUAGES_FILE = "meta/languages.yml"
-TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 
 class CoreError(RuntimeError):
@@ -31,7 +31,7 @@ def latest_tag():
         check=True, capture_output=True, text=True,
     ).stdout
     tags = [line.rsplit("/", 1)[-1] for line in out.splitlines()]
-    versions = [(tuple(map(int, m.groups())), t) for t in tags if (m := TAG.match(t))]
+    versions = [(tuple(map(int, m.groups())), t) for t in tags if (m := TAG.fullmatch(t))]
     if not versions:
         raise CoreError(f"no vX.Y.Z tag found at {CORE_URL}")
     return max(versions)[1]
@@ -72,9 +72,13 @@ def resolve(core=None):
     Args:
         core: a local core checkout, a vX.Y.Z tag, or None for the latest tag.
     """
+    if core is None:
+        return fetch(latest_tag())
     if core and Path(core).is_dir():
         return Path(core).resolve()
-    return fetch(core or latest_tag())
+    if not TAG.fullmatch(core):
+        raise CoreError(f"--core {core}: is neither a folder nor a vX.Y.Z tag")
+    return fetch(core)
 
 
 def _run(core_path, *args, stdin=None):
@@ -97,4 +101,4 @@ def languages(core_path):
 
 def render(manifest, core_path, roles_dir, force=False):
     args = ["render", "--target", str(Path(roles_dir).absolute())] + (["--force"] if force else [])
-    return Path(_run(core_path, *args, stdin=json.dumps(manifest)).strip())
+    return Path(_run(core_path, *args, stdin=json.dumps(manifest, default=str)).strip())

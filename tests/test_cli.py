@@ -112,6 +112,55 @@ class CliTest(unittest.TestCase):
         self.assertIn("out.yml", last)
         self.assertEqual(last.rsplit(": ", 1)[-1].split(", "), ["description", "homepage", "license", "port"])
 
+    def test_the_wizard_makes_the_target_folder_before_it_asks(self):
+        answers = ["shop", "8080", "", ""]
+        self.assertEqual(self.run_cli("new", "--core", str(self.core), "--target", "a/b", answers=answers), (0, ""))
+        self.assertTrue((self.app / "a/b" / cli.MANIFEST).is_file())
+
+    def test_a_manifest_is_replaced_only_with_force(self):
+        (self.app / cli.MANIFEST).write_text("name: mine\n")
+        (self.app / "compose.yml").write_text("services: {web: {image: 'acme/web:1', ports: ['80:80']}}")
+        answers = ["shop", "8080", "", ""]
+        for args in (("new", "--core", str(self.core)), ("import", "compose.yml")):
+            with self.subTest(command=args[0]):
+                (self.app / cli.MANIFEST).write_text("name: mine\n")
+                code, err = self.run_cli(*args)
+                self.assertEqual((code, self.manifest()), (2, {"name": "mine"}))
+                self.assertIn("--force", err)
+                self.assertEqual(self.run_cli(*args, "--force", answers=answers)[0], 0)
+                self.assertNotEqual(self.manifest()["name"], "mine")
+
+    def test_a_file_that_cannot_be_read_ends_in_one_message(self):
+        (self.app / "broken.yml").write_text("services: [")
+        (self.app / "tag.yml").write_text("services: {web: !override {}}")
+        (self.app / "list.yml").write_text("- web")
+        (self.app / "deep.yml").write_text("[" * 5000)
+        self.assertEqual(self.run_cli("import", "deep.yml"), (2, "the file is nested too deeply, flatten it\n"))
+        for name in ("absent.yml", "broken.yml", "tag.yml", "list.yml"):
+            for args in (("import", name), ("new", "--core", str(self.core), "--manifest", name)):
+                with self.subTest(args=args):
+                    code, err = self.run_cli(*args)
+                    self.assertEqual(code, 2)
+                    self.assertIn(name, err)
+        self.assertFalse((self.app / cli.MANIFEST).exists())
+
+    def test_the_latest_release_is_no_prerelease(self):
+        listed = "".join(f"0\trefs/tags/{tag}\n" for tag in ("v1.9.0", "v1.10.0", "v2.0.0-rc1", "nightly"))
+        with mock.patch.object(core.subprocess, "run", return_value=mock.Mock(stdout=listed)):
+            self.assertEqual(core.latest_tag(), "v1.10.0")
+
+    def test_a_date_in_a_manifest_reaches_core_as_text(self):
+        (self.app / "m.yml").write_text("name: 2026-12-31")
+        self.assertEqual(self.run_cli("new", "--manifest", "m.yml", "--core", str(self.core)), (0, ""))
+        self.assertTrue((self.app / "ansible/roles/web-app-cst-2026-12-31").is_dir())
+
+    def test_a_core_that_is_neither_a_folder_nor_a_release_is_refused(self):
+        with mock.patch.object(core, "fetch", side_effect=str):
+            self.assertEqual(core.resolve("v18.0.0"), "v18.0.0")
+            for value in ("main", "../../x", "/v1.2.3", "v1.2.3\n", "--upload-pack=x", ""):
+                with self.subTest(value=value), self.assertRaisesRegex(core.CoreError, "--core"):
+                    core.resolve(value)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,13 +3,21 @@ from pathlib import Path
 import yaml
 
 from . import core as _core
-from .compose import manifest_from_compose
+from .compose import manifest_from_compose, mapping
 
 __all__ = ["load_manifest", "manifest_from_compose", "render"]
 
 
 def load_manifest(path):
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    """
+    Args:
+        path: a YAML file that holds a mapping.
+
+    Raises:
+        ManifestError: the file holds something else.
+    """
+    with Path(path).open(encoding="utf-8") as stream:
+        return mapping(yaml.safe_load(stream), path)
 
 
 def render(manifest, core=None, target=".", force=False):

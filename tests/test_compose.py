@@ -11,7 +11,7 @@ class ManifestFromComposeTest(unittest.TestCase):
                 "web": {
                     "image": "ghcr.io/acme/web:1.2.3",
                     "ports": ["127.0.0.1:8080:3000/tcp"],
-                    "environment": ["MODE=prod", "EMPTY"],
+                    "environment": ["MODE=prod", "EMPTY=", "SHELL"],
                     "volumes": ["data:/var/lib/web", "/srv/static"],
                 },
                 "cache": {"image": "redis:7"},
@@ -26,7 +26,7 @@ class ManifestFromComposeTest(unittest.TestCase):
         self.assertEqual(manifest["features"], ["redis"])
         self.assertEqual(manifest["environment"], {"MODE": "prod", "EMPTY": ""})
         self.assertEqual(manifest["volumes"], ["/var/lib/web", "/srv/static"])
-        self.assertEqual(unmapped, ["worker"])
+        self.assertEqual(unmapped, ["worker", "web environment SHELL"])
 
     def test_long_port_syntax_and_mysql_maps_to_mariadb(self):
         compose = {
@@ -39,8 +39,8 @@ class ManifestFromComposeTest(unittest.TestCase):
         manifest, unmapped = manifest_from_compose(compose)
         self.assertEqual(manifest["port"], 80)
         self.assertEqual(manifest["database"], "mariadb")
-        self.assertEqual(manifest["environment"], {"A": "1", "B": "", "C": "true"})
-        self.assertEqual(unmapped, [])
+        self.assertEqual(manifest["environment"], {"A": "1", "C": "true"})
+        self.assertEqual(unmapped, ["app environment B"])
 
     def import_app(self, **service):
         return manifest_from_compose({"services": {"web": {"image": "acme/web:1", "ports": ["80:80"], **service}}})
@@ -76,7 +76,7 @@ class ManifestFromComposeTest(unittest.TestCase):
         manifest, unmapped = self.import_app(
             image="${REGISTRY:-ghcr.io}/acme/web:${TAG-1.2}",
             ports=["${HOST:-80}:${PORT:-${INNER:-3000}}/tcp"],
-            volumes=["${DATA:-./data}:/data", "${LOGS:?set it}:/logs:ro", {"source": "x", "target": "${T:-/long}"}],
+            volumes=["${DATA:-./data}:/data", "${LOGS:?set it}:/logs", {"source": "x", "target": "${T:-/long}"}],
         )
         self.assertEqual(manifest["image"], "ghcr.io/acme/web:1.2")
         self.assertEqual(manifest["port"], 3000)
@@ -106,6 +106,81 @@ class ManifestFromComposeTest(unittest.TestCase):
     def test_the_first_readable_port_counts(self):
         manifest, unmapped = self.import_app(ports=["9000-9001:9000-9001", "80:3000"])
         self.assertEqual((manifest["port"], unmapped), (3000, ["web port 9000-9001:9000-9001"]))
+
+    def test_a_plain_port_goes_before_a_tls_port_and_every_other_port_is_named(self):
+        for ports, port, rest in (
+            (["443:443", "80:3000"], 3000, ["443:443"]),
+            (["53:53/udp", "80:80/TCP"], 80, ["53:53/udp"]),
+            ([{"target": 53, "protocol": "udp"}, {"target": 80}], 80, [{"target": 53, "protocol": "udp"}]),
+            (["127.0.0.1:80:80", "[::1]:80:80"], 80, []),
+            (["443:443"], 443, []),
+            (["22:22", "443:443"], 443, ["22:22"]),
+            (["222:22", "3000:3000"], 3000, ["222:22"]),
+            ([{"target": 81, "protocol": 6}, {"target": 80, "protocol": "${P:-tcp}"}], 80, [{"target": 81, "protocol": 6}]),
+        ):
+            with self.subTest(ports=ports):
+                manifest, unmapped = self.import_app(ports=ports)
+                self.assertEqual((manifest["port"], unmapped), (port, [f"web port {entry}" for entry in rest]))
+
+    def test_a_service_that_publishes_udp_only_is_not_the_app(self):
+        manifest, unmapped = manifest_from_compose({"services": {
+            "dns": {"image": "acme/dns:1", "ports": ["53:53/udp"]},
+            "web": {"image": "acme/web:1", "ports": ["80:80"]},
+        }})
+        self.assertEqual((manifest["name"], unmapped), ("web", ["dns"]))
+
+    def test_a_mount_from_the_host_is_named_and_no_empty_volume_hides_it(self):
+        for volume in ("/var/run/docker.sock:/var/run/docker.sock", "./web.conf:/etc/web.conf", "./conf:/etc/web:ro", ".:/app",
+                       "../:/app", "~/.ssh:/ssh", "/:/rootfs", "/etc/localtime:/etc/localtime", "/run/dbus:/dbus",
+                       "./conf:/etc/web:z,ro", {"type": "bind", "source": "/proc", "target": "/host"},
+                       {"type": "bind", "source": "./conf", "target": "/conf", "read_only": True},
+                       "${PWD}:/app", "$PWD:/src", "${PWD:?}:/app", "${HOME:-/root}:/x", "./src:/usr/src/app", "${SOCKET}:/var/run/docker.sock", "${CONF}:/conf:ro",
+                       "${PWD}/web.conf:/conf/web.conf", "$HOME/.ssh:/ssh", "./Caddyfile:/etc/caddy/Caddyfile", "~:/home",
+                       "./html:/usr/share/nginx/html", "/var/run/dbus:/dbus",
+                       {"type": "bind", "source": "web.conf", "target": "/conf"},
+                       {"type": "tmpfs", "target": "/cache"}):
+            with self.subTest(volume=volume):
+                manifest, unmapped = self.import_app(volumes=[volume])
+                self.assertEqual((manifest["volumes"], unmapped), ([], [f"web volume {volume}"]))
+
+    def test_a_folder_the_app_writes_to_becomes_a_volume(self):
+        volumes = ["./data:/data", "${PWD}/logs:/logs", "./up:/usr/src/app/up", "./es:/usr/share/es/data", "${UP}:/up",
+                   "/srv/web:/files", "named:/etc/web:ro", {"type": "volume", "source": "v", "target": "/v"}]
+        manifest, unmapped = self.import_app(volumes=volumes)
+        self.assertEqual((manifest["volumes"], unmapped), (["/data", "/logs", "/usr/src/app/up", "/usr/share/es/data", "/up", "/files", "/etc/web", "/v"], []))
+
+    def test_a_key_that_maps_onto_nothing_is_named_without_its_text(self):
+        _, unmapped = self.import_app(env_file=".env", command="run --token=x", secrets=[], tmpfs="/cache", privileged=True, restart="always",
+                                      user=0, init=False, devices=[], deploy={"resources": {}})
+        self.assertEqual(unmapped, ["web env_file", "web command", "web tmpfs", "web privileged", "web user", "web deploy"])
+
+    def test_a_service_without_a_body_is_unmapped_and_another_form_is_refused(self):
+        manifest, unmapped = manifest_from_compose({"services": {"idle": None}})
+        self.assertEqual((manifest["database"], unmapped), ("none", ["idle"]))
+        for services in (["web"], {"web": "acme/web:1"}, {"web": {"ports": "8080:80"}}, {"web": {"ports": {8080: 80}}},
+                         {"web": {"volumes": 5}}, {"web": {"environment": 5}}):
+            with self.subTest(services=services), self.assertRaisesRegex(ValueError, "services: "):
+                manifest_from_compose({"services": services})
+
+    def test_a_broken_variable_is_named_without_its_text(self):
+        for item in ("PASSWORD: s3cret", {"TOKEN": "s3cret"}, {"URL": "http://a?b=s3cret"}):
+            with self.subTest(item=item):
+                manifest, unmapped = self.import_app(environment=["discovery.type=single-node", item, "Strings:Main=Host=db"])
+                self.assertEqual(manifest["environment"], {"discovery.type": "single-node", "Strings:Main": "Host=db"})
+                self.assertEqual(unmapped, ["web environment entry 2"])
+
+    def test_an_included_file_is_named(self):
+        self.assertEqual(manifest_from_compose({"include": ["other.yml"]})[1], ["include"])
+
+    def test_a_store_with_a_web_address_is_the_app_when_nothing_else_publishes(self):
+        manifest, _ = manifest_from_compose({"services": {
+            "files": {"image": "minio/minio:1", "ports": ["9000:9000"]}, "buckets": {"image": "minio/mc:1"},
+        }})
+        self.assertEqual((manifest["name"], manifest["port"]), ("files", 9000))
+        manifest, unmapped = manifest_from_compose({"services": {
+            "db": {"image": "mongo:7", "ports": ["27017:27017"]}, "job": {"image": "acme/job:1"},
+        }})
+        self.assertEqual(("name" in manifest, unmapped), (False, ["db", "job"]))
 
     def test_no_published_port_leaves_app_fields_empty(self):
         manifest, unmapped = manifest_from_compose({"services": {"job": {"image": "acme/job:1"}}})
