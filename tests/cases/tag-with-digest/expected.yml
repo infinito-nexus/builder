@@ -1,0 +1,12 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: vault
+  image: acme/vault:1.36
+  port: 80
+  volumes: [/data/]
+  environment: {}
+unmapped:
+  - "vault image sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  - "vault port 8443:8443"

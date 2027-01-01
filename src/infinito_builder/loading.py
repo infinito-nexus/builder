@@ -1,0 +1,83 @@
+import re
+from pathlib import Path
+
+import yaml
+
+RETYPED = {f"tag:yaml.org,2002:{kind}" for kind in ("bool", "int", "float", "timestamp")}
+MERGE = "tag:yaml.org,2002:merge"
+
+
+class ManifestError(ValueError):
+    pass
+
+
+class ComposeLoader(yaml.SafeLoader):
+    """
+    Args:
+        yaml_implicit_resolvers: without a number, a date, on and off, which
+            stay the text that stands there.
+
+    Raises:
+        ComposerError: a key stands twice.
+    """
+
+    def compose_mapping_node(self, anchor):
+        node = super().compose_mapping_node(anchor)
+        names = [key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode) and key.tag != MERGE]
+        for key, _ in node.value:
+            if key.tag != MERGE and names.count(key.value) > 1:
+                raise yaml.composer.ComposerError(None, None, f"{key.value} stands twice", key.start_mark)
+        return node
+
+
+ComposeLoader.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in resolvers if tag not in RETYPED]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+ComposeLoader.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile("true|True|TRUE|false|False|FALSE"), list("tTfF"))
+
+
+def mapping(value, where):
+    """
+    Args:
+        value: a parsed YAML value.
+        where: the file or the key it comes from.
+
+    Returns:
+        The value, an empty dict for none.
+
+    Raises:
+        ManifestError: the value is something else.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ManifestError(f"{where}: is not a mapping")
+    return value
+
+
+def _load(path, loader):
+    with Path(path).open(encoding="utf-8") as stream:
+        return mapping(loader(stream).get_single_data(), path)
+
+
+def load_manifest(path):
+    """
+    Args:
+        path: a YAML file that holds a mapping.
+
+    Raises:
+        ManifestError: the file holds something else.
+    """
+    return _load(path, yaml.SafeLoader)
+
+
+def load_compose(path):
+    """
+    Args:
+        path: a compose file.
+
+    Raises:
+        ManifestError: the file holds no mapping.
+    """
+    return _load(path, ComposeLoader)

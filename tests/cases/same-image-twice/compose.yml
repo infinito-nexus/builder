@@ -1,0 +1,11 @@
+services:
+  web:
+    image: acme/social:5
+    command: bundle exec server
+    ports: ["127.0.0.1:3000:3000"]
+  stream:
+    image: acme/social-stream:5
+    ports: ["127.0.0.1:4000:4000"]
+  jobs:
+    image: acme/social:5
+    command: bundle exec jobs

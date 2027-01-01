@@ -1,0 +1,10 @@
+services:
+  post:
+    image: axllent/mailpit:v1
+    ports: ["8025:8025"]
+  board:
+    image: acme/board:2
+    ports: ["9001:8080"]
+    environment:
+      - BOARD_SMTP_HOST=post
+      - BOARD_SMTP_PORT=1025

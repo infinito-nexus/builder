@@ -1,0 +1,10 @@
+manifest:
+  database: postgres
+  login: none
+  features: [redis]
+  name: photos
+  image: acme/photos:release
+  port: 2283
+  volumes: []
+  environment: {}
+unmapped: ["database image ghcr.io/acme/postgres:19-vectorchord1.5.0"]

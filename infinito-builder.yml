@@ -1,0 +1,10 @@
+kind: container
+name: builder
+description: Turns an existing web application into a role for Infinito.Nexus
+homepage: https://github.com/infinito-nexus/builder
+license: LicenseRef-Infinito-Nexus-Core
+image: python:3.13-slim
+port: 8000
+database: none
+login: none
+features: []

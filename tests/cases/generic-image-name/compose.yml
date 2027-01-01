@@ -1,0 +1,5 @@
+name: ${PROJECT}
+services:
+  app:
+    image: localhost:5000/signpost/server:3
+    ports: ["8080:8080"]

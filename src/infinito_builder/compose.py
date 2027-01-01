@@ -1,50 +1,19 @@
 import re
-from pathlib import Path, PurePosixPath
 
-DATABASE_IMAGES = {"postgres": "postgres", "postgresql": "postgres", "mariadb": "mariadb", "mysql": "mariadb",
-                   "mysql-server": "mariadb", "percona": "mariadb", "percona-server": "mariadb"}
-FEATURE_IMAGES = {"redis": "redis", "valkey": "redis"}
-WEB_STORES = {"clickhouse", "clickhouse-server", "couchdb", "elasticsearch", "influxdb", "meilisearch", "minio", "neo4j",
-              "opensearch", "qdrant", "rabbitmq", "typesense"}
-OTHER_STORES = {"cassandra", "cockroach", "dragonfly", "etcd", "keydb", "memcached", "mongo", "mongodb", "nats", "pgvector",
-                "postgis", "redis-stack", "redis-stack-server", "timescaledb", "timescaledb-ha"}
-PROXY_IMAGES = {"caddy", "envoy", "haproxy", "nginx", "nginx-proxy", "nginx-proxy-manager", "oauth2-proxy",
-                "openresty", "swag", "traefik"}
+from . import images
+from .environment import resolve, taken_over
+from .loading import ManifestError, mapping
+from .secret import holds_secret
+from .volumes import kept_path
+
 REQUIRED = ("name", "description", "homepage", "license", "image", "port")
 MAPPED_KEYS = {"environment", "image", "ports", "volumes"}
-PLATFORM_KEYS = {"container_name", "depends_on", "healthcheck", "hostname", "init", "logging", "networks", "platform",
-                 "profiles", "pull_policy", "restart", "stdin_open", "stop_grace_period", "tty"}
-SYSTEM_PATHS = {"bin", "boot", "dev", "etc", "lib", "lib64", "proc", "run", "sbin", "sys", "usr"}
-DEFAULTED = re.compile(r"(?<!\$)\$\{\w+:?-([^{}]*)\}")
-VARIABLE = re.compile(r"(?:(?!: )[^={}])+=.*|[^\s:={}]+", re.DOTALL)
-HOST_FOLDER = re.compile(r"\$(?:\{(?:PWD|HOME)(?::?[-?][^{}]*)?\}|(?:PWD|HOME)\b)")
-UNRESOLVED = re.compile(r"\$\{[^{}]*\}")
-
-
-class ManifestError(ValueError):
-    pass
-
-
-def _resolve(text):
-    """
-    Args:
-        text: a compose value.
-
-    Returns:
-        The text with the default of each ${NAME:-default}, and a bare $ for
-        each other ${...}, so that no colon of a variable is left to split at.
-    """
-    found = True
-    while found:
-        text, found = DEFAULTED.subn(lambda match: match[1], text)
-    found = True
-    while found:
-        text, found = UNRESOLVED.subn("$", text)
-    return text
-
-
-def _image_base(image):
-    return image.rsplit("/", 1)[-1].split(":", 1)[0].split("@", 1)[0]
+PLATFORM_KEYS = {"container_name", "depends_on", "healthcheck", "hostname", "init", "links", "logging", "networks",
+                 "platform", "profiles", "pull_policy", "restart", "stdin_open", "stop_grace_period", "tty"}
+TLS_PORTS = {443, 8443, 9443}
+PORTS = range(1, 65536)
+OTHER_PROTOCOLS = {21, 22, 23, 25, 53, 110, 111, 139, 143, 389, 445, 465, 514, 587, 636, 853, 993, 995, 1433, 1521, 1883,
+                   3306, 3389, 5432, 5672, 6379, 8883, 11211, 27017}
 
 
 def _port(entry):
@@ -57,105 +26,20 @@ def _port(entry):
         speaks TCP, as an entry without a protocol does.
     """
     if isinstance(entry, dict):
-        port, protocol = _resolve(str(entry.get("target", ""))), _resolve(str(entry.get("protocol") or ""))
+        port, protocol = resolve(str(entry.get("target", ""))), resolve(str(entry.get("protocol") or ""))
     else:
-        port, _, protocol = _resolve(str(entry)).partition("/")
+        port, _, protocol = resolve(str(entry)).partition("/")
     return port.rsplit(":", 1)[-1], not protocol or protocol.lower() == "tcp"
 
 
 def _container_port(entry):
     port, over_tcp = _port(entry)
-    return int(port) if over_tcp and re.fullmatch("[0-9]{1,5}", port) else None
+    known = over_tcp and re.fullmatch("[0-9]{1,5}", port) and int(port) in PORTS
+    return int(port) if known else None
 
 
 def _publishes(service):
-    return any(_port(entry)[1] for entry in service["ports"])
-
-
-def _listed_environment(items):
-    """
-    Args:
-        items: the entries of the list form.
-
-    Returns:
-        The text of each variable, None for one that comes from the shell,
-        and None under "entry <place>" for an entry of another form.
-    """
-    named = [item if isinstance(item, str) and VARIABLE.fullmatch(item) else f"entry {place}"
-             for place, item in enumerate(items, 1)]
-    return {key: text if sign else None for key, sign, text in (item.partition("=") for item in named)}
-
-
-def _environment(env):
-    """
-    Args:
-        env: the environment of a service, as a mapping or a list.
-
-    Returns:
-        The text of each variable, None for one that comes from the shell.
-    """
-    if not isinstance(env, dict):
-        return _listed_environment(env)
-    texts = {str(key): str(value).lower() if isinstance(value, bool) else str(value) for key, value in env.items()}
-    return {**texts, **{str(key): None for key, value in env.items() if value is None}}
-
-
-def _value(text):
-    if text is None:
-        return None
-    parts = [_resolve(part) for part in text.split("$$")]
-    return None if any("$" in part for part in parts) else "$".join(parts)
-
-
-def _mount(entry):
-    """
-    Args:
-        entry: one entry of volumes, in the short or the long form.
-
-    Returns:
-        (source, target, read_only, kind): the paths as resolved text, and the
-        type of the long form, None in the short form.
-    """
-    if isinstance(entry, dict):
-        source, target = (_resolve(HOST_FOLDER.sub(".", str(entry.get(key) or ""))) for key in ("source", "target"))
-        return source, target, bool(entry.get("read_only")), entry.get("type")
-    parts = _resolve(HOST_FOLDER.sub(".", str(entry))).split(":")
-    source, target = parts[:2] if len(parts) > 1 else ("", parts[0])
-    return source, target, "ro" in ",".join(parts[2:]).split(","), None
-
-
-def _is_system(path):
-    return path.parts[1:3] == ("var", "run") or not SYSTEM_PATHS.isdisjoint(path.parts[1:2])
-
-
-def _is_written(path):
-    return path.name == "data" or path.parts[1:3] == ("usr", "src") and len(path.parts) > 4
-
-
-def _from_host(source, target, read_only, folder):
-    """
-    Args:
-        source: the resolved source of a bind mount.
-        target: the path in the container.
-        read_only: whether the container may not write there.
-        folder: the folder of the compose file.
-
-    Returns:
-        Whether the mount brings a file or a system folder of the host, which
-        an empty volume would hide.
-    """
-    path, inside = PurePosixPath(source), PurePosixPath(target)
-    system = path.is_absolute() and _is_system(path) or _is_system(inside) and not _is_written(inside)
-    unnamed = not path.name or path.name.startswith((".", "~"))
-    return read_only or system or unnamed or bool(path.suffix or inside.suffix) or Path(folder, source).is_file()
-
-
-def _volume(entry, folder):
-    source, target, read_only, kind = _mount(entry)
-    if kind not in (None, "bind", "volume") or not target.startswith("/") or "$" in target:
-        return None
-    bind = kind == "bind" or "/" in source or source.startswith((".", "~", "$"))
-    return None if bind and _from_host(source, target, read_only, folder) else target
+    return any(_port(entry)[1] and _container_port(entry) not in OTHER_PROTOCOLS for entry in service["ports"])
 
 
 def missing(manifest):
@@ -165,25 +49,6 @@ def missing(manifest):
         manifest: the builder manifest as a dict.
     """
     return [field for field in REQUIRED if not manifest.get(field)]
-
-
-def mapping(value, where):
-    """
-    Args:
-        value: a parsed YAML value.
-        where: the file or the key it comes from.
-
-    Returns:
-        The value, an empty dict for none.
-
-    Raises:
-        ManifestError: the value is something else.
-    """
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise ManifestError(f"{where}: is not a mapping")
-    return value
 
 
 def _service(body, name):
@@ -197,9 +62,12 @@ def _service(body, name):
         for environment.
 
     Raises:
-        ManifestError: one of them is something else.
+        ManifestError: one of them is something else, or the image is no
+            text.
     """
-    service = {"ports": None, "volumes": None, "environment": None, **mapping(body, f"services: {name}")}
+    service = {"ports": None, "volumes": None, "environment": None, "image": None, **mapping(body, f"services: {name}")}
+    if not isinstance(service["image"], (str, type(None))):
+        raise ManifestError(f"services: {name}: image is no text")
     lists = {key: service[key] or [] for key in ("ports", "volumes", "environment")}
     for key, value in lists.items():
         if not isinstance(value, (list, dict) if key == "environment" else list):
@@ -207,35 +75,38 @@ def _service(body, name):
     return {**service, **lists}
 
 
-def _services(compose):
-    return {name: _service(body, name) for name, body in mapping(compose.get("services"), "services").items()}
+def _image(service):
+    return resolve(service["image"] or "")
 
 
-def _stores(bases):
+def _stores(services):
     """
     Args:
-        bases: the image name of each service beside the application.
+        services: the services beside the application.
 
     Returns:
-        (fields, unmapped): the database and the features, and the services
-        that are neither.
+        (fields, unmapped): the database and the features, the services that
+        are neither, and the image of a database that brings an extension.
     """
     fields, unmapped = {"database": "none", "login": "none", "features": []}, []
-    for name, base in bases.items():
-        if base in DATABASE_IMAGES and fields["database"] == "none":
-            fields["database"] = DATABASE_IMAGES[base]
-        elif base in FEATURE_IMAGES and FEATURE_IMAGES[base] not in fields["features"]:
-            fields["features"].append(FEATURE_IMAGES[base])
+    for name, service in services.items():
+        image = _image(service)
+        base = images.base(image)
+        if base in images.DATABASES and fields["database"] == "none":
+            fields["database"] = images.DATABASES[base]
+            unmapped += [f"{name} image {image}"] if images.has_extension(image) else []
+        elif base in images.FEATURES and images.FEATURES[base] not in fields["features"]:
+            fields["features"].append(images.FEATURES[base])
         else:
             unmapped.append(name)
     return fields, unmapped
 
 
 def _image_part(service):
-    image = _resolve(str(service.get("image") or ""))
-    if "$" in image:
-        return {}, [f"image {service['image']}"]
-    return {"image": image} if image else {}, []
+    resolved = _image(service)
+    image, left_out = images.pinned(resolved)
+    shown = service["image"] if left_out == resolved else left_out
+    return {"image": image} if image else {}, [f"image {shown}"] if left_out else []
 
 
 def _port_part(service):
@@ -243,26 +114,51 @@ def _port_part(service):
     readable = [port for _, port in ports if port is not None]
     if not readable:
         return {}, [f"port {entry}" for entry, _ in ports]
-    chosen = min(readable, key=lambda port: (port == 22, port == 443))
+    chosen = min(readable, key=lambda port: (port in OTHER_PROTOCOLS, port in TLS_PORTS))
     return {"port": chosen}, [f"port {entry}" for entry, port in ports if port != chosen]
 
 
-def _environment_part(service):
-    values = {key: _value(text) for key, text in _environment(service["environment"]).items()}
-    taken = {key: text for key, text in values.items() if text is not None}
-    return {"environment": taken}, [f"environment {key}" for key in values if key not in taken]
+def _shown(entry, place):
+    text = str(entry)
+    known = holds_secret("", text if isinstance(entry, dict) else text.replace(":", " "))
+    return f"entry {place}" if known or "@" in text else entry
 
 
 def _volume_part(service, folder):
-    volumes = [(entry, _volume(entry, folder)) for entry in service["volumes"]]
+    volumes = [(entry, kept_path(entry, folder)) for entry in service["volumes"]]
     taken = [path for _, path in volumes if path is not None]
-    return {"volumes": taken}, [f"volume {entry}" for entry, path in volumes if path is None]
+    return {"volumes": taken}, [f"volume {_shown(entry, place)}" for place, (entry, path) in enumerate(volumes, 1) if path is None]
 
 
-def _application(service, folder):
+def _aliases(service):
+    networks = service.get("networks")
+    bodies = networks.values() if isinstance(networks, dict) else ()
+    return [alias for body in bodies if isinstance(body, dict) for alias in body.get("aliases") or []]
+
+
+def _hosts(services, app):
+    """
+    Args:
+        services: every service of the file.
+        app: the name of the application service.
+
+    Returns:
+        The names the other services answer to, each with its service.
+    """
+    links = [str(link).partition(":") for link in services[app].get("links") or []]
+    hosts = {alias: name for name, _, alias in links if alias and name in services}
+    for name, service in services.items():
+        if name != app:
+            names = (name, service.get("container_name"), service.get("hostname"), *_aliases(service))
+            hosts.update({str(host): name for host in names if host})
+    return hosts
+
+
+def _application(service, hosts, folder):
     """
     Args:
         service: the body of the application service.
+        hosts: the names the other services answer to, each with its service.
         folder: the folder of the compose file.
 
     Returns:
@@ -270,43 +166,55 @@ def _application(service, folder):
         onto nothing.
     """
     fields, unmapped = {}, []
-    for filled, rest in (_image_part(service), _port_part(service), _volume_part(service, folder), _environment_part(service)):
+    for filled, rest in (_image_part(service), _port_part(service), _volume_part(service, folder)):
         fields.update(filled)
         unmapped += rest
+    fields["environment"], left_out = taken_over(service["environment"], hosts)
+    unmapped += [f"environment {line}" for line in left_out]
     known = MAPPED_KEYS | PLATFORM_KEYS
     filled = [str(key) for key, value in service.items() if value is not None and value is not False and value not in ([], {})]
     return fields, unmapped + [key for key in filled if key not in known]
+
+
+def _chosen(services):
+    """
+    Args:
+        services: every service of the file.
+
+    Returns:
+        The name of the application service, None when no service that can be
+        one publishes a port a browser can open.
+    """
+    ranks = {name: images.rank(_image(service)) for name, service in services.items() if _publishes(service)}
+    return min((name for name, rank in ranks.items() if rank is not None), key=ranks.get, default=None)
 
 
 def manifest_from_compose(compose, folder):
     """Map a parsed compose file onto a builder manifest.
 
     Args:
-        compose: the compose file as parsed by yaml.safe_load.
+        compose: the compose file as parsed by load_compose.
         folder: the folder it lies in, where a relative mount starts.
 
     Returns:
         (manifest, unmapped): the manifest dict and what maps onto nothing: the
-        names of the services in compose order, "include" when the file
-        includes others, then "<app> image|port|volume
-        <value>", "<app> environment <NAME>" for each value of the application
-        that cannot be taken over, and "<app> <key>" for each other key it
-        holds, except PLATFORM_KEYS.
+        names of the services in compose order, "<service> image <image>" for a
+        database that brings an extension, "include" when the file includes
+        others, then "<app> image|port|volume <value>", "<app> environment
+        <NAME>" for each variable that is not taken over, with the reason
+        unless its value comes from the shell, and "<app> <key>" for each other
+        key it holds, except PLATFORM_KEYS. "entry <place>" stands for a
+        variable or a volume whose text could show a secret.
 
     Raises:
         ManifestError: the services do not have the form of a compose file.
     """
-    services = _services(compose)
-    images = {name: _resolve(str(service.get("image") or "")) for name, service in services.items()}
-    bases = {name: _image_base(image) for name, image in images.items()}
-    stores = {*DATABASE_IMAGES, *FEATURE_IMAGES, *WEB_STORES, *OTHER_STORES}
-    proxies = [name for name in services if bases[name] in PROXY_IMAGES]
-    others = [name for name in services if bases[name] not in stores | PROXY_IMAGES]
-    last = [name for name in services if bases[name] in WEB_STORES]
-    app = next((name for name in others + proxies + last if _publishes(services[name])), None)
-    manifest, unmapped = _stores({name: base for name, base in bases.items() if name != app})
+    services = {name: _service(body, name) for name, body in mapping(compose.get("services"), "services").items()}
+    app = _chosen(services)
+    manifest, unmapped = _stores({name: service for name, service in services.items() if name != app})
     unmapped += ["include"] if compose.get("include") else []
     if app is None:
         return manifest, unmapped
-    fields, rest = _application(services[app], folder)
-    return {**manifest, "name": app, **fields}, unmapped + [f"{app} {entry}" for entry in rest]
+    fields, rest = _application(services[app], _hosts(services, app), folder)
+    name = images.role_name(str(app), compose.get("name"), _image(services[app]))
+    return {**manifest, "name": name, **fields}, unmapped + [f"{app} {entry}" for entry in rest]

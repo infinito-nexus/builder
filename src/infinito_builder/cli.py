@@ -1,18 +1,22 @@
 import argparse
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import yaml
 
-from . import core, load_manifest, manifest_from_compose
+from . import core, load_compose, load_manifest, manifest_from_compose, render
+from .check import check, roles, uncommitted
 from .compose import missing
 from .fields import applies, coerce, refused
+from .server import serve
 from .snippet import inventory_snippet
-from .web import serve
 
 MANIFEST = "infinito-builder.yml"
 SAME_REFUSALS = 3
+BROKEN_OFF = 130
+QUOTED = re.compile(r"(['\"]).*\1", re.DOTALL)
 
 
 def _ask(field):
@@ -56,19 +60,24 @@ def _free(path, force):
         raise FileExistsError(f"{path} exists; pass --force to replace it")
 
 
-def _wizard(core_path, target, force):
-    _free(target / MANIFEST, force)
-    target.mkdir(parents=True, exist_ok=True)
-    schema = core.schema(core_path)
+def _answers(schema):
     manifest = {}
     for field in schema:
         if applies(field, manifest.get("kind")):
             manifest[field["name"]] = _ask(field)
+    return manifest
+
+
+def _wizard(core_path, target, force):
+    _free(target / MANIFEST, force)
+    target.mkdir(parents=True, exist_ok=True)
+    schema = core.schema(core_path)
+    manifest = _answers(schema)
     told, times = None, 0
     while True:
         (target / MANIFEST).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
         try:
-            return core.render(manifest, core_path, target / "ansible" / "roles", force)
+            return render(manifest, core_path, target, force)
         except core.CoreError as exc:
             again = [f for f in refused(schema, str(exc)) if f["name"] in manifest]
             times = times + 1 if str(exc) == told else 1
@@ -85,7 +94,7 @@ def cmd_new(args):
     core_path = core.resolve(args.core)
     target = Path(args.target)
     if args.manifest:
-        role = core.render(load_manifest(args.manifest), core_path, target / "ansible" / "roles", args.force)
+        role = render(load_manifest(args.manifest), core_path, target, args.force)
     else:
         role = _wizard(core_path, target, args.force)
     print(f"rendered {role}")
@@ -95,7 +104,7 @@ def cmd_new(args):
 
 def cmd_import(args):
     _free(Path(args.output), args.force)
-    manifest, unmapped = manifest_from_compose(load_manifest(args.compose), Path(args.compose).parent)
+    manifest, unmapped = manifest_from_compose(load_compose(args.compose), Path(args.compose).parent)
     Path(args.output).write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     print(f"wrote {args.output}")
     if "name" not in manifest:
@@ -106,8 +115,37 @@ def cmd_import(args):
         print(f"still required, add to {args.output} before `new`: {', '.join(absent)}", file=sys.stderr)
 
 
+def cmd_check(args):
+    names = roles(args.target)
+    core_path = core.resolve(args.core, core.fetch_whole)
+    if uncommitted(core_path):
+        print(f"{core_path}: what is not committed there takes no part in the check", file=sys.stderr)
+    print(f"checking {', '.join(names)} in a copy of {core_path}", flush=True)
+    try:
+        return check(args.target, core_path)
+    except KeyboardInterrupt:
+        print("broken off, the core checkout is as it was", file=sys.stderr)
+        return BROKEN_OFF
+
+
 def cmd_serve(args):
     serve(core.resolve(args.core), args.host, args.port)
+
+
+def _told(exc):
+    """
+    Args:
+        exc: the error that ends the command.
+
+    Returns:
+        Its text; of a YAML error the place and the kind, without what
+        stands there, which can be a secret.
+    """
+    if not isinstance(exc, yaml.MarkedYAMLError):
+        return exc
+    mark = exc.problem_mark
+    kind = f"{exc.problem} ({exc.context})" if exc.context else exc.problem
+    return f"{mark.name}, line {mark.line + 1}: {QUOTED.sub('…', kind)}"
 
 
 def main(argv=None):
@@ -124,6 +162,10 @@ def main(argv=None):
     imp.add_argument("--output", default=MANIFEST, help="manifest file to write")
     imp.add_argument("--force", action="store_true", help="replace an existing manifest file")
     imp.set_defaults(func=cmd_import)
+    chk = sub.add_parser("check", help="run the tests of the core on the rendered roles, in a copy of the core")
+    chk.add_argument("--core", help="local core checkout or vX.Y.Z tag (default: latest tag)")
+    chk.add_argument("--target", default=".", help="application repository root")
+    chk.set_defaults(func=cmd_check)
     srv = sub.add_parser("serve", help="serve the builder web form locally")
     srv.add_argument("--core", help="local core checkout or vX.Y.Z tag (default: latest tag)")
     srv.add_argument("--host", default="127.0.0.1", help="address to listen on")
@@ -131,9 +173,9 @@ def main(argv=None):
     srv.set_defaults(func=cmd_serve)
     args = parser.parse_args(argv)
     try:
-        args.func(args)
+        return args.func(args) or 0
     except (core.CoreError, subprocess.CalledProcessError, OSError, ValueError, yaml.YAMLError) as exc:
-        print(exc, file=sys.stderr)
+        print(_told(exc), file=sys.stderr)
         return 2
     except RecursionError:
         print("the file is nested too deeply, flatten it", file=sys.stderr)
@@ -141,7 +183,6 @@ def main(argv=None):
     except EOFError:
         print("the input ended before the last question", file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":

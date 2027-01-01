@@ -57,6 +57,44 @@ class SnippetTest(unittest.TestCase):
         (self.role / "main.yml").write_text("a: 2\n")
         self.assertEqual(self.source()["version"], NO_VERSION)
 
+    def test_a_role_in_a_folder_of_the_repository_is_found_from_its_root(self):
+        part = self.app / "shops/backend"
+        role = part / "ansible/roles/web-app-cst-shop"
+        role.mkdir(parents=True)
+        (role / "main.yml").write_text("a: 1\n")
+        self.release(".")
+        source = yaml.safe_load(inventory_snippet(role, part))["applications"]["web-app-cst-shop"]["source"]
+        self.assertEqual((source["version"], source["path"]), ("v1.0.0", "shops/backend/ansible/roles/web-app-cst-shop"))
+        subprocess.run(["git", "cat-file", "-e", f"v1.0.0:{source['path']}/main.yml"], cwd=self.app, check=True)
+        self.assertEqual(self.source()["path"], "ansible/roles/web-app-cst-shop")
+
+    def test_a_folder_without_a_repository_gives_the_path_and_two_placeholders(self):
+        with tempfile.TemporaryDirectory() as folder:
+            role = Path(folder).resolve() / "ansible/roles/web-app-cst-shop"
+            role.mkdir(parents=True)
+            source = yaml.safe_load(inventory_snippet(role, Path(folder).resolve()))["applications"]["web-app-cst-shop"]["source"]
+        self.assertEqual(source, {"url": "<git url of this repository>", "version": NO_VERSION, "path": "ansible/roles/web-app-cst-shop"})
+
+    def test_a_change_git_was_told_to_overlook_counts(self):
+        self.release(".")
+        for mark in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(mark=mark):
+                self.git("update-index", f"--{mark}", "ansible/roles/web-app-cst-shop/main.yml")
+                (self.role / "main.yml").write_text("a: 2\n")
+                self.assertEqual(self.source()["version"], NO_VERSION)
+                (self.role / "main.yml").write_text("a: 1\n")
+                self.git("update-index", f"--no-{mark}", "ansible/roles/web-app-cst-shop/main.yml")
+                self.assertEqual(self.source()["version"], "v1.0.0")
+
+    def test_a_question_git_does_not_answer_gives_no_version(self):
+        self.release(".")
+        self.git("config", "status.showUntrackedFiles", "nonsense")
+        self.assertEqual(self.source()["version"], NO_VERSION)
+        self.git("config", "--unset", "status.showUntrackedFiles")
+        self.assertEqual(self.source()["version"], "v1.0.0")
+        (self.app / ".git/index").write_bytes(b"broken")
+        self.assertEqual(self.source()["version"], NO_VERSION)
+
     def test_a_login_in_the_address_stays_out_of_the_snippet(self):
         for remote, shown in (
             ("https://user:pass@example.org/a/b.git", "https://example.org/a/b.git"),
@@ -69,6 +107,19 @@ class SnippetTest(unittest.TestCase):
             ("https://example.org/a.git?private_token=x", "https://example.org/a.git"),
             ("https://example.org?account=builder@example.net", "<git url of this repository>"),
             ("https://user:pa?ss@example.org/a.git", "<git url of this repository>"),
+            ("https://example.org/a.git#main", "https://example.org/a.git"),
+            ("https://user:pass@example.org/a.git?b=c#d@e", "https://example.org/a.git"),
+            ("https://example.org#main", "https://example.org"),
+            ("git@example.org:a/b.git#main", "git@example.org:a/b.git"),
+            ("https://user:pa#ss@example.org/a.git", "<git url of this repository>"),
+            ("https://to#ken@example.org/a.git", "<git url of this repository>"),
+            ("ssh://git:pa#ss@example.org/a.git", "<git url of this repository>"),
+            ("user:pa#ss@example.org:a/b.git", "<git url of this repository>"),
+            ("to#ken@example.org:a/b.git", "<git url of this repository>"),
+            ("user:pass@example.org:a/b.git", "<git url of this repository>"),
+            ("https://user:pa/ss@example.org/a.git", "<git url of this repository>"),
+            ("https://example.org:8443/a.git", "https://example.org:8443/a.git"),
+            ("ssh://git@[2001:db8::1]:22/a.git", "ssh://git@[2001:db8::1]:22/a.git"),
         ):
             with self.subTest(remote=remote):
                 self.git("config", "remote.origin.url", remote)

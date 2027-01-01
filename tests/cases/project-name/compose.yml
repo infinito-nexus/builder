@@ -1,0 +1,5 @@
+name: photo_wall
+services:
+  app:
+    image: acme/server:3
+    ports: ["8080:8080"]

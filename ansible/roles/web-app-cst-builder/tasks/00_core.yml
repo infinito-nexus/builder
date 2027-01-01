@@ -1,0 +1,11 @@
+---
+- include_tasks: utils/once/flag.yml
+
+- name: "📦 Stage the Python packages into the build context of '{{ application_id }}'"
+  stack_host_copy:
+    src: requirements.txt
+    dest: "{{ [BUILDER_BUILD_DIR, 'requirements.txt'] | path_join }}"
+    mode: "0644"
+  notify:
+    - compose-build
+    - compose-up

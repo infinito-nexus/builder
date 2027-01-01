@@ -1,0 +1,13 @@
+manifest:
+  database: none
+  login: none
+  features: [redis]
+  name: shop
+  image: acme/shop:1
+  port: 3000
+  volumes: []
+  environment: {SHOP_SELF: "http://shop:3000", SHOP_KIND: search}
+unmapped:
+  - search
+  - "shop environment SHOP_CACHE, names the service cache"
+  - "shop environment SHOP_SEARCH_HOSTS, names the service search"

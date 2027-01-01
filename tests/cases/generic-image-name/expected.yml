@@ -1,0 +1,10 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: signpost
+  image: localhost:5000/signpost/server:3
+  port: 8080
+  volumes: []
+  environment: {}
+unmapped: []

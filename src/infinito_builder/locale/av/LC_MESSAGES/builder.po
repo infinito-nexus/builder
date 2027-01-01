@@ -58,3 +58,11 @@ msgctxt "builder:error.too_large"
 msgid "request too large"
 msgstr ""
 
+msgctxt "builder:error.busy"
+msgid "The builder is busy. Please try again in a minute."
+msgstr ""
+
+msgctxt "builder:error.too_slow"
+msgid "The form did not arrive in time. Please send it again."
+msgstr ""
+

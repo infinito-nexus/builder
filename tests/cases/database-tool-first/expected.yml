@@ -1,0 +1,14 @@
+manifest:
+  database: mariadb
+  login: none
+  features: []
+  name: blog
+  image: acme/blog:6
+  port: 80
+  volumes: []
+  environment: {}
+unmapped:
+  - admin
+  - "blog environment BLOG_DB_HOST, names the service db"
+  - "blog environment BLOG_DB_NAME, belongs to the service db"
+  - "blog environment BLOG_DB_PASSWORD, holds a secret"

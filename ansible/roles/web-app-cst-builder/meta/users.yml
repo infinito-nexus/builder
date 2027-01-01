@@ -1,0 +1,8 @@
+---
+builder:
+  username: builder
+  uid: 10000
+  gid: 10000
+  scope: container
+  accounts: []
+  description: Runtime user the self-built image creates; pinned, it owns no persisted data

@@ -1,0 +1,9 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: web-cookbook
+  port: 80
+  volumes: []
+  environment: {}
+unmapped: ["web_cookbook image acme/cookbook"]

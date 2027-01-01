@@ -1,0 +1,10 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: files
+  image: acme/files:1
+  port: 80
+  volumes: []
+  environment: {TLS: "on", INDEX: "no", UMASK: "022", RELEASE: "1.10", SINCE: "2026-01-01", DEBUG: "false"}
+unmapped: ["files port 22:22"]

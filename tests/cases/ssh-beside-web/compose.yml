@@ -1,0 +1,16 @@
+services:
+  server:
+    image: registry.example/forge/forge:1.4
+    container_name: forge
+    ports:
+      - 2222:22
+      - 3000:3000
+    environment:
+      - FORGE__database__TYPE=mysql
+      - FORGE__database__HOST=db:3306
+      - FORGE__database__PASSWD=forge
+    volumes:
+      - ./forge:/data
+      - /etc/localtime:/etc/localtime:ro
+  db:
+    image: docker.io/library/mysql:8

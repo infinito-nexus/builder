@@ -1,0 +1,12 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: web
+  image: nginx:1.29
+  port: 80
+  volumes: []
+  environment: {SITE_LISTEN: 0.0.0.0, PORT: "80", USER: site}
+unmapped:
+  - "web environment SITE_URL, names the local machine"
+  - "web environment SITE_DOMAIN, names the local machine"

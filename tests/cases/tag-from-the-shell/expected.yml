@@ -1,0 +1,12 @@
+manifest:
+  database: postgres
+  login: none
+  features: []
+  name: flow
+  port: 5678
+  volumes: []
+  environment: {FLOW_DB_TYPE: postgresdb}
+unmapped:
+  - "flow image acme/flow:${FLOW_VERSION}"
+  - "flow environment FLOW_DB_HOST, names the service store"
+  - "flow environment FLOW_DB_PASSWORD"

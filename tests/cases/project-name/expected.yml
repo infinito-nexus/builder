@@ -1,0 +1,10 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: photo-wall
+  image: acme/server:3
+  port: 8080
+  volumes: []
+  environment: {}
+unmapped: []

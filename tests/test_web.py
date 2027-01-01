@@ -1,6 +1,4 @@
-import http.client
 import io
-import socket
 import sys
 import threading
 import time
@@ -13,9 +11,11 @@ from urllib.parse import urlencode
 
 from infinito_builder import core, i18n
 from infinito_builder.web import (
+    ENTRIES,
+    LONGEST,
     MAX_BODY,
-    Handler,
-    listen,
+    WAITING,
+    Frame,
     make_app,
     manifest_from_form,
     page,
@@ -40,34 +40,29 @@ KIND_SCHEMA = [
 ]
 
 
-def fake_render(manifest, core_path, roles_dir, force):
+def fake_render(manifest, core_path, target, force):
     if manifest.get("name") == "bad":
         raise core.CoreError("name: <script>bad</script>")
+    if manifest.get("name") == "slow":
+        raise core.TooSlow("no end")
+    if manifest.get("name") == "broken":
+        raise KeyError("secret of the visitor")
     if manifest.get("name") == "crash":
         raise core.CoreError('Traceback:\n  File "/srv/core/render.py", line 3\nKeyError: inner')
-    role = Path(roles_dir) / f"web-app-cst-{manifest['name']}"
+    role = Path(target) / "ansible" / "roles" / f"web-app-cst-{manifest['name']}"
     (role / "meta").mkdir(parents=True)
     (role / "meta" / "main.yml").write_text("galaxy_info: {}\n")
     return role
 
 
-def call(app, method, path, body=b"", content_type="application/x-www-form-urlencoded"):
+def call(app, method, path, body=b"", **more):
     status = {}
     environ = {
-        "REQUEST_METHOD": method, "PATH_INFO": path, "CONTENT_TYPE": content_type,
-        "CONTENT_LENGTH": str(len(body)), "wsgi.input": io.BytesIO(body),
+        "REQUEST_METHOD": method, "PATH_INFO": path, "CONTENT_TYPE": "application/x-www-form-urlencoded",
+        "CONTENT_LENGTH": str(len(body)), "wsgi.input": io.BytesIO(body), **more,
     }
     data = b"".join(app(environ, lambda s, h: status.update(code=s, headers=dict(h))))
     return status["code"], status["headers"], data
-
-
-class QuietHandler(Handler):
-    def log_message(self, *args):
-        pass
-
-
-class HastyHandler(QuietHandler):
-    timeout = 0.2
 
 
 class KindsParser(HTMLParser):
@@ -130,7 +125,7 @@ class WebTest(unittest.TestCase):
 
     def test_error_lines_are_escaped(self):
         served = i18n.load(i18n.LOCALE, LANGUAGES)
-        shown = page(SCHEMA, served["en"], list(served), errors=["<script>bad</script>"])
+        shown = page(Frame(SCHEMA, list(served)), served["en"], errors=["<script>bad</script>"])
         self.assertIn("&lt;script&gt;bad&lt;/script&gt;", shown)
         self.assertNotIn("<script>bad", shown)
 
@@ -139,23 +134,26 @@ class WebTest(unittest.TestCase):
         self.assertIn('<ul role="alert"><li>Invalid or already taken: Name</li></ul>', shown)
         self.assertNotIn("script", shown)
         self.assertIn('value="8080"', shown)
-        self.assertIn("CoreError: ['name']", logged)
-        self.assertNotIn("script", logged)
+        self.assertRegex(logged, r":a form was refused, CoreError at test_web\.py:\d+$")
 
-    def test_inner_details_reach_the_log_and_not_the_visitor(self):
+    def test_inner_details_reach_neither_the_log_nor_the_visitor(self):
         shown, logged = self.refused(name="crash")
         for detail in ("Traceback", "/srv/core", "KeyError"):
-            self.assertNotIn(detail, shown)
-            self.assertIn(detail, logged)
+            self.assertNotIn(detail, shown + logged)
+        self.assertRegex(logged, r":no role was built, CoreError at test_web\.py:\d+$")
         self.assertIn('<ul role="alert"><li>The role could not be built.', shown)
-        self.assertEqual(len(logged.splitlines()), 1)
+
+    def test_an_error_nobody_thought_of_is_answered_and_logged_by_kind_and_place_alone(self):
+        with self.assertLogs("infinito_builder.web", "WARNING") as logs:
+            code, _, data = call(self.app, "POST", "/render", b"name=broken")
+        self.assertEqual((code, data), ("500 Internal Server Error", b"The role could not be built. Please check your entries."))
+        self.assertRegex("".join(logs.output), r":no role was built, KeyError at test_web\.py:\d+$")
 
     def test_a_port_that_is_no_number_is_refused_without_the_python_text(self):
         shown, logged = self.refused(name="shop", port="many")
         self.assertNotIn("invalid literal", shown)
         self.assertIn("Invalid or already taken: Port", shown)
-        self.assertIn("ValueError: ['port']", logged)
-        self.assertNotIn("many", logged)
+        self.assertRegex(logged, r":a form was refused, ValueError at web\.py:\d+$")
 
     def with_length(self, length):
         def app(environ, start_response):
@@ -236,37 +234,81 @@ class WebTest(unittest.TestCase):
                 self.assertEqual(call(self.app, "HEAD", path), (code, headers, b""))
                 self.assertEqual(headers["Content-Length"], str(len(data)))
 
+    def test_a_list_with_more_or_longer_entries_than_a_role_can_need_is_refused_before_it_is_built(self):
+        for text in ("/a\n" * ENTRIES + "\n \n", "/" + "a" * (LONGEST - 1)):
+            code, _, data = call(self.app, "POST", "/render", urlencode({"name": "shop", "volumes": text}).encode())
+            self.assertEqual((code, data[:2]), ("200 OK", b"PK"))
+        for field, text in (("volumes", "/a\n" * (ENTRIES + 1)), ("features", ["email"] * (ENTRIES + 1)), ("volumes", "/b\n/" + "a" * LONGEST)):
+            with self.subTest(field=field), self.assertLogs("infinito_builder.web", "WARNING") as logs:
+                code, _, data = call(self.app, "POST", "/render", urlencode({"name": "crash", field: text}, doseq=True).encode())
+                self.assertEqual(code, "400 Bad Request")
+                self.assertIn(f"Invalid or already taken: {field.capitalize()}</li>", data.decode())
+                self.assertRegex(logs.output[0], r":a form was refused, ValueError at web\.py:\d+$")
+
     def test_rejects_upload_types_oversize_and_other_paths(self):
-        self.assertEqual(call(self.app, "POST", "/render", b"x", "multipart/form-data")[0], "415 Unsupported Media Type")
+        self.assertEqual(call(self.app, "POST", "/render", b"x", CONTENT_TYPE="multipart/form-data")[0], "415 Unsupported Media Type")
         self.assertEqual(call(self.app, "POST", "/render", b"x" * (MAX_BODY + 1))[0], "413 Content Too Large")
         self.assertEqual(call(self.app, "GET", "/render")[0], "404 Not Found")
 
 
-class SilentVisitorTest(unittest.TestCase):
-    def setUp(self):
-        self.app = make_app("/nonexistent", SCHEMA, fake_render, LANGUAGES)
+class TurnTest(unittest.TestCase):
+    def hold(self, render=fake_render):
+        """
+        Returns:
+            The app whose first render waits, the event that lets it go on and
+            the event that tells it has begun.
+        """
+        go, began = threading.Event(), threading.Event()
 
-    def connect(self, handler):
-        server = self.enterContext(listen(self.app, "127.0.0.1", 0, handler))
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
-        silent = self.enterContext(socket.create_connection(server.server_address, timeout=5))
-        silent.sendall(
-            b"POST /render HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\n"
-            b"Content-Length: 100\r\n\r\n"
-        )
-        return server, silent
+        def held(*args):
+            began.set()
+            go.wait(5)
+            return render(*args)
 
-    def test_a_visitor_who_never_sends_the_form_holds_up_nobody(self):
-        server, _ = self.connect(QuietHandler)
-        other = http.client.HTTPConnection(*server.server_address, timeout=5)
-        self.addCleanup(other.close)
-        other.request("GET", "/")
-        self.assertEqual(other.getresponse().status, 200)
+        self.addCleanup(go.set)
+        return make_app("/nonexistent", SCHEMA, held, LANGUAGES), go, began
 
-    def test_a_visitor_who_never_sends_the_form_is_let_go(self):
-        _, silent = self.connect(HastyHandler)
-        self.assertIn(b" 408 ", silent.makefile("rb").readline())
+    def post(self, app, **more):
+        return call(app, "POST", "/render", b"name=shop", **more)
+
+    def test_more_visitors_than_may_wait_get_a_clear_answer(self):
+        app, go, began = self.hold()
+        with self.assertLogs("infinito_builder.web", "WARNING"), ThreadPoolExecutor(WAITING + 1) as pool:
+            waiting = [pool.submit(self.post, app, REMOTE_ADDR=f"192.0.2.{number}") for number in range(WAITING + 1)]
+            self.assertTrue(began.wait(5))
+            time.sleep(0.2)
+            code, headers, data = self.post(app, REMOTE_ADDR="192.0.2.99")
+            go.set()
+            codes = [answer.result()[0] for answer in waiting]
+        self.assertEqual((code, headers["Retry-After"]), ("503 Service Unavailable", "60"))
+        self.assertEqual(data, b"The builder is busy. Please try again in a minute.")
+        self.assertEqual(codes, ["200 OK"] * (WAITING + 1))
+        self.assertEqual(self.post(app)[0], "200 OK")
+
+    def test_one_visitor_holds_two_places_and_an_ipv6_network_is_one_visitor(self):
+        for addresses in (["192.0.2.1"] * 3, ["::ffff:192.0.2.1", "192.0.2.1", "192.0.2.1"], ["2001:db8::1", "2001:db8::2", "2001:db8::ffff:3"], ["socket"] * 3):
+            with self.subTest(addresses=addresses):
+                app, go, began = self.hold()
+                with self.assertLogs("infinito_builder.web", "WARNING"), ThreadPoolExecutor(2) as pool:
+                    held = [pool.submit(self.post, app, REMOTE_ADDR=address) for address in addresses[:2]]
+                    self.assertTrue(began.wait(5))
+                    time.sleep(0.2)
+                    third = self.post(app, REMOTE_ADDR=addresses[2])[0]
+                    go.set()
+                    self.assertEqual([answer.result()[0] for answer in held] + [third], ["200 OK", "200 OK", "503 Service Unavailable"])
+
+    def test_a_render_without_end_frees_its_place(self):
+        app = make_app("/nonexistent", SCHEMA, fake_render, LANGUAGES)
+        with self.assertLogs("infinito_builder.web", "WARNING") as logs:
+            code, headers, _ = call(app, "POST", "/render", b"name=slow", REMOTE_ADDR="192.0.2.1")
+        self.assertEqual((code, headers["Retry-After"]), ("503 Service Unavailable", "60"))
+        self.assertRegex("".join(logs.output), r"TooSlow at test_web\.py:\d+$")
+        self.assertEqual(self.post(app, REMOTE_ADDR="192.0.2.1")[0], "200 OK")
+
+    def test_a_form_shorter_than_declared_has_not_arrived(self):
+        app = make_app("/nonexistent", SCHEMA, fake_render, LANGUAGES)
+        code, _, data = self.post(app, CONTENT_LENGTH="100")
+        self.assertEqual((code, data), ("408 Request Timeout", b"The form did not arrive in time. Please send it again."))
 
     def test_only_one_role_is_built_at_a_time(self):
         building, overlaps = threading.Lock(), []

@@ -1,0 +1,10 @@
+services:
+  web:
+    image: nginx:1.29
+    ports: ["8080:80"]
+    environment:
+      SITE_URL: http://localhost:8080
+      SITE_DOMAIN: localhost
+      SITE_LISTEN: 0.0.0.0
+      PORT: 80
+      USER: site

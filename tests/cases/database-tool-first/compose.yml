@@ -1,0 +1,13 @@
+services:
+  admin:
+    image: phpmyadmin:5
+    ports: ["8081:80"]
+  blog:
+    image: acme/blog:6
+    ports: ["8080:80"]
+    environment:
+      BLOG_DB_HOST: db
+      BLOG_DB_NAME: db
+      BLOG_DB_PASSWORD: example
+  db:
+    image: mariadb:12

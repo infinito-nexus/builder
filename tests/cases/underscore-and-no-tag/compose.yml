@@ -1,0 +1,4 @@
+services:
+  web_cookbook:
+    image: acme/cookbook
+    ports: ["80:80"]

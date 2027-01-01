@@ -1,0 +1,15 @@
+manifest:
+  database: mariadb
+  login: none
+  features: []
+  name: forge
+  image: registry.example/forge/forge:1.4
+  port: 3000
+  volumes: [/data]
+  environment: {}
+unmapped:
+  - "server port 2222:22"
+  - "server volume /etc/localtime:/etc/localtime:ro"
+  - "server environment FORGE__database__TYPE, is no name of upper-case letters, digits and underscores"
+  - "server environment FORGE__database__HOST, names the service db"
+  - "server environment FORGE__database__PASSWD, holds a secret"
