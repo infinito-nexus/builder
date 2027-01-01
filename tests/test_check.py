@@ -154,6 +154,11 @@ class CheckTest(unittest.TestCase):
             self.assertNotIn(name, seen)
         self.assertTrue(seen["VENV"].startswith(str(self.home)))
 
+    def test_the_place_of_the_image_mirror_reaches_the_tests_of_the_core(self):
+        with mock.patch.dict(os.environ, {"INFINITO_GHCR_MIRROR_REPOSITORY": "someone/mirror"}):
+            self.assertEqual(self.check()[0], 0)
+        self.assertIn("INFINITO_GHCR_MIRROR_REPOSITORY=someone/mirror", (self.seen / "environment").read_text().splitlines())
+
     def test_what_is_not_committed_in_the_core_is_named_as_left_out(self):
         self.assertNotIn("not committed", self.check()[1])
         (self.core / "mine.txt").write_text("x\n")

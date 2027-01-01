@@ -35,6 +35,7 @@ jobs:
     env:
       ANSIBLE_GALAXY_SERVER: https://galaxy.invalid
       INFINITO_ANSIBLE_COLLECTIONS_SOURCE: git
+      INFINITO_GHCR_MIRROR_REPOSITORY: infinito-nexus/core
       INFINITO_LINT_RUNNER: host
       INFINITO_TEST_RUNNER: host
       VENV: /tmp/core-venv
@@ -81,6 +82,12 @@ jobs:
         if: ${{ matrix.goal == 'test' }}
         working-directory: core
         run: bash scripts/install/interpreters.sh
+
+      - name: 🧰 Install the Codex client the tests of the core ask for
+        if: ${{ matrix.goal == 'test' }}
+        timeout-minutes: 5
+        working-directory: core
+        run: /tmp/core-venv/bin/python -m utils.install.codex
 
       - name: 🧪 Run make test of the core on the role
         if: ${{ matrix.goal == 'test' }}
