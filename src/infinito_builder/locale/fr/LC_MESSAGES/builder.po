@@ -21,41 +21,49 @@ msgstr ""
 
 msgctxt "builder:form.submit"
 msgid "Build role"
-msgstr ""
+msgstr "Construire le rôle"
 
 msgctxt "builder:page.intro"
 msgid "Describe your application. You get a {role} role for your repository, its manifest and the inventory snippet that tells Infinito.Nexus where to pull it from."
-msgstr ""
+msgstr "Décrivez votre application. Vous recevez un rôle {role} pour votre dépôt, son manifeste et l’extrait d’inventaire qui indique à Infinito.Nexus où le récupérer."
 
 msgctxt "builder:site.name"
 msgid "Infinito.Nexus Builder"
-msgstr ""
+msgstr "Infinito.Nexus Builder"
 
 msgctxt "builder:error.field_refused"
 msgid "Invalid or already taken: {field}"
-msgstr ""
+msgstr "Non valide ou déjà pris : {field}"
 
 msgctxt "builder:page.heading"
 msgid "Make your app Infinito.Nexus compatible"
-msgstr ""
+msgstr "Rendez votre application compatible avec Infinito.Nexus"
 
 msgctxt "builder:error.not_built"
 msgid "The role could not be built. Please check your entries."
-msgstr ""
+msgstr "Le rôle n’a pas pu être construit. Veuillez vérifier vos saisies."
 
 msgctxt "builder:error.form_only"
 msgid "form data only"
-msgstr ""
+msgstr "données de formulaire uniquement"
 
 msgctxt "builder:error.invalid_form"
 msgid "invalid form"
-msgstr ""
+msgstr "formulaire non valide"
 
 msgctxt "builder:error.not_found"
 msgid "not found"
-msgstr ""
+msgstr "introuvable"
 
 msgctxt "builder:error.too_large"
 msgid "request too large"
-msgstr ""
+msgstr "requête trop volumineuse"
+
+msgctxt "builder:error.busy"
+msgid "The builder is busy. Please try again in a minute."
+msgstr "Le Builder est occupé. Veuillez réessayer dans une minute."
+
+msgctxt "builder:error.too_slow"
+msgid "The form did not arrive in time. Please send it again."
+msgstr "Le formulaire n’est pas arrivé à temps. Veuillez l’envoyer de nouveau."
 

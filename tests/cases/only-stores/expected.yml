@@ -1,0 +1,5 @@
+manifest:
+  database: none
+  login: none
+  features: [redis]
+unmapped: [mssql]

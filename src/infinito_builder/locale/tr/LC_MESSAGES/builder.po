@@ -21,41 +21,49 @@ msgstr ""
 
 msgctxt "builder:form.submit"
 msgid "Build role"
-msgstr ""
+msgstr "Rolü oluştur"
 
 msgctxt "builder:page.intro"
 msgid "Describe your application. You get a {role} role for your repository, its manifest and the inventory snippet that tells Infinito.Nexus where to pull it from."
-msgstr ""
+msgstr "Uygulamanızı tanımlayın. Deponuz için bir {role} rolü, bu rolün manifesti ve Infinito.Nexus'a rolü nereden çekeceğini bildiren envanter parçası oluşturulur."
 
 msgctxt "builder:site.name"
 msgid "Infinito.Nexus Builder"
-msgstr ""
+msgstr "Infinito.Nexus Builder"
 
 msgctxt "builder:error.field_refused"
 msgid "Invalid or already taken: {field}"
-msgstr ""
+msgstr "Geçersiz veya zaten kullanımda: {field}"
 
 msgctxt "builder:page.heading"
 msgid "Make your app Infinito.Nexus compatible"
-msgstr ""
+msgstr "Uygulamanızı Infinito.Nexus ile uyumlu hâle getirin"
 
 msgctxt "builder:error.not_built"
 msgid "The role could not be built. Please check your entries."
-msgstr ""
+msgstr "Rol oluşturulamadı. Lütfen girdiğiniz bilgileri kontrol edin."
 
 msgctxt "builder:error.form_only"
 msgid "form data only"
-msgstr ""
+msgstr "yalnızca form verileri"
 
 msgctxt "builder:error.invalid_form"
 msgid "invalid form"
-msgstr ""
+msgstr "geçersiz form"
 
 msgctxt "builder:error.not_found"
 msgid "not found"
-msgstr ""
+msgstr "bulunamadı"
 
 msgctxt "builder:error.too_large"
 msgid "request too large"
-msgstr ""
+msgstr "istek çok büyük"
+
+msgctxt "builder:error.busy"
+msgid "The builder is busy. Please try again in a minute."
+msgstr "Builder şu anda meşgul. Lütfen bir dakika sonra yeniden deneyin."
+
+msgctxt "builder:error.too_slow"
+msgid "The form did not arrive in time. Please send it again."
+msgstr "Form zamanında ulaşmadı. Lütfen yeniden gönderin."
 

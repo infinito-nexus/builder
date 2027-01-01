@@ -1,0 +1,6 @@
+[
+    {"name": "name", "help": "Name", "type": "string"},
+    {"name": "port", "help": "Port", "type": "integer"},
+    {"name": "database", "help": "DB", "type": "string", "choices": ["postgres", "none"], "default": "none"},
+    {"name": "environment", "help": "Environment", "type": "string", "multiple": true, "default": []}
+]

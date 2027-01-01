@@ -1,0 +1,3 @@
+/cli/contributing/role/skeleton/
+/schema.json
+/release.txt

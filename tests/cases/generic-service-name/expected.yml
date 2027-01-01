@@ -1,0 +1,13 @@
+manifest:
+  database: none
+  login: none
+  features: [redis]
+  name: scan-box
+  image: ghcr.io/acme/scan-box:2.1
+  port: 8000
+  volumes: []
+  environment: {SCAN_LANGUAGE: deu+eng}
+unmapped:
+  - converter
+  - "webserver environment SCAN_REDIS, names the service broker"
+  - "webserver environment SCAN_CONVERTER, names the service converter"

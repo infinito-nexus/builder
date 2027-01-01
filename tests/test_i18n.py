@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -16,10 +17,11 @@ SCHEMA = [{"name": "name", "help": "Name", "type": "string"}]
 LANGUAGES = {
     "en": {"name": "English", "native": "English", "direction": "ltr"},
     "de": {"name": "German", "native": "Deutsch", "direction": "ltr"},
+    "sv": {"name": "Swedish", "native": "svenska", "direction": "ltr"},
     "ar": {"name": "Arabic", "native": "العربية", "direction": "rtl"},
 }
 STRING = r'((?:"(?:[^"\\]|\\.)*"(?:\n|\Z))+)'
-ENTRY = re.compile(rf'^msgctxt "builder:([^"]+)"\nmsgid {STRING}msgstr {STRING}', re.M)
+ENTRY = re.compile(rf'^msgctxt "builder:([^"]+)"\nmsgid {STRING}msgstr {STRING}', re.MULTILINE)
 PLACEHOLDER = re.compile(r"\{\w+\}")
 
 
@@ -32,9 +34,8 @@ def faults(text, source):
     found = sorted(entries.keys() ^ source.keys())
     for key in entries.keys() & source.keys():
         msgid, msgstr = entries[key]
-        if msgid != source[key]:
-            found.append(key)
-        elif msgstr and sorted(PLACEHOLDER.findall(msgstr)) != sorted(PLACEHOLDER.findall(msgid)):
+        lost = msgstr and sorted(PLACEHOLDER.findall(msgstr)) != sorted(PLACEHOLDER.findall(msgid))
+        if msgid != source[key] or lost:
             found.append(key)
     return found
 
@@ -58,6 +59,12 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(faults(text, source), [], po)
             self.assertIn(f'"Language: {po.parts[-3]}\\n"', text, po)
 
+    def test_a_language_is_filled_whole_or_not_at_all(self):
+        source = yaml.safe_load((LOCALE / "builder.yml").read_text(encoding="utf-8"))
+        filled = {po.parts[-3]: i18n.catalog(po).keys() for po in LOCALE.glob("*/LC_MESSAGES/builder.po")}
+        halves = {code: sorted(source.keys() - keys) for code, keys in filled.items() if keys and keys != source.keys()}
+        self.assertEqual(halves, {})
+
     def test_a_translation_is_sound_while_it_keeps_the_placeholders(self):
         source = {"a": "Invalid: {field}"}
         entry = 'msgctxt "builder:a"\nmsgid "Invalid: {field}"\nmsgstr '
@@ -77,12 +84,12 @@ class CatalogTest(unittest.TestCase):
 class RenderTest(unittest.TestCase):
     def test_an_empty_msgstr_renders_the_source_string(self):
         app = make_app("/nonexistent", SCHEMA, None, LANGUAGES)
-        code, page = get(app, "/de/")
+        code, page = get(app, "/sv/")
         self.assertEqual(code, "200 OK")
-        self.assertIn('<html lang="de" dir="ltr">', page)
+        self.assertIn('<html lang="sv" dir="ltr">', page)
         self.assertIn("<h1>Make your app Infinito.Nexus compatible</h1>", page)
         self.assertIn('<button type="submit">Build role</button>', page)
-        self.assertIn('action="/de/render"', page)
+        self.assertIn('action="/sv/render"', page)
 
     def test_every_language_is_served_with_its_direction_and_hreflang(self):
         app = make_app("/nonexistent", SCHEMA, None, LANGUAGES)
@@ -107,7 +114,8 @@ class RenderTest(unittest.TestCase):
                 'msgctxt "other:site.name"\nmsgid "Infinito.Nexus Builder"\nmsgstr "Wrong domain"\n',
                 encoding="utf-8",
             )
-            app = make_app("/nonexistent", SCHEMA, None, LANGUAGES, locale)
+            with mock.patch.object(i18n, "LOCALE", locale):
+                app = make_app("/nonexistent", SCHEMA, None, LANGUAGES)
             _, page = get(app, "/de/")
             self.assertIn('<button type="submit">Rolle bauen</button>', page)
             self.assertIn("<h1>Make your app Infinito.Nexus compatible</h1>", page)

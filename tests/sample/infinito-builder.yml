@@ -1,0 +1,16 @@
+kind: container
+name: sample
+description: Sample web application
+homepage: https://nginx.org/
+license: MIT
+image: nginx:1.27.3-alpine
+port: 8080
+database: postgres
+login: oidc
+features:
+  - email
+  - redis
+environment:
+  APP_MODE: production
+volumes:
+  - /var/lib/sample/data

@@ -1,0 +1,12 @@
+manifest:
+  database: none
+  login: none
+  features: [email]
+  name: board
+  image: acme/board:2
+  port: 8080
+  volumes: []
+  environment: {}
+unmapped:
+  - "board environment BOARD_SMTP_HOST, names the service post"
+  - "board environment BOARD_SMTP_PORT, belongs to the service post"

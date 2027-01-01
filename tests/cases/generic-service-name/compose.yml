@@ -1,0 +1,12 @@
+services:
+  broker:
+    image: redis:8
+  webserver:
+    image: ghcr.io/acme/scan-box:2.1
+    ports: ["8000:8000"]
+    environment:
+      SCAN_REDIS: redis://broker:6379
+      SCAN_CONVERTER: http://converter:3000/convert
+      SCAN_LANGUAGE: deu+eng
+  converter:
+    image: acme/converter:8

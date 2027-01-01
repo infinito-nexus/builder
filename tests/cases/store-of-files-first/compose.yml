@@ -1,0 +1,8 @@
+services:
+  files:
+    image: rustfs/rustfs:1
+    ports: ["9000:9000"]
+  web:
+    image: acme/wiki:@version@
+    ports: ["8080:80"]
+    environment: [HOST=files, PORT=80]

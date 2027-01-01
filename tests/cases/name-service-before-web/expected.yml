@@ -1,0 +1,10 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: resolver
+  image: acme/resolver:5
+  port: 80
+  volumes: []
+  environment: {}
+unmapped: ["resolver port 53:53/tcp", "resolver port 53:53/udp", "resolver port 443:443/tcp"]

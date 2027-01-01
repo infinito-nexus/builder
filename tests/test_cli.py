@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,25 +11,7 @@ import yaml
 
 from infinito_builder import cli, core
 
-SKELETON = """import json, pathlib, sys
-if sys.argv[1] == "schema":
-    print(json.dumps(json.loads(pathlib.Path("schema.json").read_text())))
-    sys.exit()
-manifest = json.load(sys.stdin)
-if manifest["name"] == "full":
-    sys.exit("port: no free port")
-if manifest["name"] == "taken":
-    sys.exit("name: is already served")
-role = pathlib.Path(sys.argv[3]) / f"web-app-cst-{manifest['name']}"
-role.mkdir(parents=True)
-print(role)
-"""
-SCHEMA = """[
-    {"name": "name", "help": "Name", "type": "string"},
-    {"name": "port", "help": "Port", "type": "integer"},
-    {"name": "database", "help": "DB", "type": "string", "choices": ["postgres", "none"], "default": "none"},
-    {"name": "environment", "help": "Environment", "type": "string", "multiple": true, "default": []}
-]"""
+STAND_IN = Path(__file__).resolve().parent / "stand_in"
 
 
 class CliTest(unittest.TestCase):
@@ -36,19 +19,16 @@ class CliTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.core, self.app = Path(tmp.name).resolve() / "core", Path(tmp.name).resolve() / "app"
-        module = self.core.joinpath(*core.MODULE.split("."))
-        module.mkdir(parents=True)
-        (module / "__main__.py").write_text(SKELETON)
-        (self.core / "schema.json").write_text(SCHEMA)
+        shutil.copytree(STAND_IN, self.core)
         self.app.mkdir()
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.app)
 
     def run_cli(self, *args, answers=()):
         err = io.StringIO()
-        with mock.patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(io.StringIO()):
-            with contextlib.redirect_stderr(err):
-                code = cli.main(list(args))
+        out = contextlib.redirect_stdout(io.StringIO())
+        with mock.patch("builtins.input", side_effect=answers), out, contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
         return code, err.getvalue()
 
     def manifest(self):
@@ -112,6 +92,28 @@ class CliTest(unittest.TestCase):
         self.assertIn("out.yml", last)
         self.assertEqual(last.rsplit(": ", 1)[-1].split(", "), ["description", "homepage", "license", "port"])
 
+    def test_import_prints_every_service_it_cannot_map(self):
+        services = {"web": {"image": "acme/web:1", "ports": ["80:80"]}, "db": {"image": "postgres:18"}, "old": {"image": "mysql:8"}, "jobs": None}
+        (self.app / "compose.yml").write_text(yaml.safe_dump({"services": services}, sort_keys=False))
+        code, err = self.run_cli("import", "compose.yml")
+        self.assertEqual((code, err.splitlines()[:-1]), (0, ["unmapped: old", "unmapped: jobs"]))
+
+    def test_a_broken_file_is_named_by_place_and_kind_without_what_stands_in_it(self):
+        for text, line, kind in (
+            ("a: 1\nPASSWORD: !0a1b2c\n", 2, "could not determine a constructor"),
+            ("a: 1\nPASSWORD: *0a1b2c\n", 2, "found undefined alias"),
+            ("a: 1\nb: 2\nPASSWORD: !0a1b2c!x y\n", 3, "found undefined tag handle"),
+            ("a: 1\n b: 0a1b2c\n", 2, "mapping values are not allowed here"),
+            ("a: 1\n---\nPASSWORD: 0a1b2c\n", 2, "but found another document (expected a single document in the stream)"),
+            ("a: &0a1b2c 1\nb: &0a1b2c 2\n", 2, "second occurrence (found duplicate anchor …; first occurrence)"),
+        ):
+            (self.app / "broken.yml").write_text(text)
+            for command in (["import", "broken.yml"], ["new", "--core", str(self.core), "--manifest", "broken.yml"]):
+                with self.subTest(text=text, command=command[0]):
+                    code, err = self.run_cli(*command)
+                    self.assertEqual((code, err.startswith(f"broken.yml, line {line}: {kind}")), (2, True), err)
+                    self.assertNotIn("0a1b2c", err)
+
     def test_the_wizard_makes_the_target_folder_before_it_asks(self):
         answers = ["shop", "8080", "", ""]
         self.assertEqual(self.run_cli("new", "--core", str(self.core), "--target", "a/b", answers=answers), (0, ""))
@@ -146,7 +148,7 @@ class CliTest(unittest.TestCase):
 
     def test_the_latest_release_is_no_prerelease(self):
         listed = "".join(f"0\trefs/tags/{tag}\n" for tag in ("v1.9.0", "v1.10.0", "v2.0.0-rc1", "nightly"))
-        with mock.patch.object(core.subprocess, "run", return_value=mock.Mock(stdout=listed)):
+        with mock.patch.object(core.subprocess, "run", return_value=mock.Mock(stdout=listed, returncode=0)):
             self.assertEqual(core.latest_tag(), "v1.10.0")
 
     def test_a_date_in_a_manifest_reaches_core_as_text(self):
@@ -160,6 +162,22 @@ class CliTest(unittest.TestCase):
             for value in ("main", "../../x", "/v1.2.3", "v1.2.3\n", "--upload-pack=x", ""):
                 with self.subTest(value=value), self.assertRaisesRegex(core.CoreError, "--core"):
                     core.resolve(value)
+
+    def test_import_names_a_mounted_file_that_has_no_suffix(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": f"{tmp}/home"}):
+            folder = Path(tmp)
+            (folder / "home/shop").mkdir(parents=True)
+            (folder / "home/shop/users").write_text("")
+            (folder / "crontab").write_text("")
+            (folder / "files").mkdir()
+            (folder / "compose.yml").write_text("services: {web: {image: 'acme/web:1', ports: ['80:80'], "
+                                                "volumes: ['./crontab:/app/crontab', './files:/app/files', '~/shop/users:/auth/a', '$HOME/shop/users:/auth/b']}}")
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                cli.main(["import", str(folder / "compose.yml"), "--output", str(folder / "m.yml")])
+            self.assertEqual(yaml.safe_load((folder / "m.yml").read_text())["volumes"], ["/app/files"])
+            for named in ("./crontab:/app/crontab", "~/shop/users:/auth/a", "$HOME/shop/users:/auth/b"):
+                self.assertIn(f"unmapped: web volume {named}\n", err.getvalue())
 
 
 if __name__ == "__main__":

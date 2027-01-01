@@ -1,0 +1,10 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: social
+  image: acme/social:5
+  port: 3000
+  volumes: []
+  environment: {}
+unmapped: [stream, jobs, "web command"]

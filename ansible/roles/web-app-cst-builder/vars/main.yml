@@ -1,0 +1,16 @@
+---
+application_id: web-app-cst-builder
+entity_name: "{{ application_id | entity_name }}"
+
+BUILDER_BUILD_DIR: "{{ lookup('container', application_id, 'directories.instance') }}"
+BUILDER_IMAGE: "{{ lookup('config', application_id, 'services.builder.image') }}"
+BUILDER_VERSION: "{{ lookup('config', application_id, 'services.builder.version') }}"
+BUILDER_SOURCE: "{{ lookup('config', application_id, 'services.builder.source') }}"
+BUILDER_RELEASE: "{{ lookup('config', application_id, 'services.builder.builder_version') }}"
+BUILDER_CORE: "{{ lookup('config', application_id, 'services.builder.core_version') }}"
+BUILDER_PORT: "{{ lookup('config', application_id, 'services.builder.ports.internal.http') }}"
+BUILDER_USER: "{{ lookup('users', 'builder').username }}"
+BUILDER_UID: "{{ lookup('users', 'builder').uid }}"
+BUILDER_GID: "{{ lookup('users', 'builder').gid }}"
+BUILDER_NAV: "{{ lookup('config', 'web-app-cst-brand', 'services.brand.nav', []) | select('in', lookup('applications')) | list }}"
+BUILDER_COSMOS: "{{ '' if lookup('config', application_id, 'services.design.enabled') | bool else lookup('design', application_id).cosmos }}"

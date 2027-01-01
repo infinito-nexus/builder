@@ -23,31 +23,54 @@ As a developer of an existing web application, I want to turn it into an Infinit
 ### Library and CLI
 
 - [ ] `pip install infinito-builder` installs the library and the `infinito-builder` command on Python 3.11 or newer.
-- [ ] `infinito-builder new` asks for the role name, the image with its tag, the HTTP port, the database (`postgres`, `mariadb`, `none`), the login (`oidc`, `ldap`, `none`) and the optional features (`email`, `redis`), writes `infinito-builder.yml` and renders the role.
-- [ ] `infinito-builder new --manifest <file>` renders from an existing manifest without prompting.
-- [ ] `infinito-builder import <compose-file>` writes a manifest from a compose file: the service that publishes an HTTP port becomes the application, a `postgres` or `mariadb` service becomes the database selection, and volumes and environment of the application service carry over.
-- [ ] `infinito-builder import` lists every service it cannot map by name and never drops one silently.
-- [ ] A manifest with a role name outside `[a-z0-9-]`, an image without a tag, or a port outside 1 to 65535 stops before rendering with a message naming the field.
-- [ ] `--core <tag>` renders with that core release, `--core <path>` with a local core checkout; without the option the latest core release tag is used.
-- [ ] A fetched core tag is cached under the user cache directory and not fetched again.
-- [ ] The role lands at `ansible/roles/web-app-cst-<name>/` below the target directory, and an existing role directory is only replaced with `--force`.
-- [ ] After rendering, the command prints the 046 inventory snippet for the role, with `source.url`, `source.version` and `source.path` filled from the target repository where Git knows them.
-- [ ] `infinito-builder check` places the role into a core checkout and runs core's `make test` there; no other command runs it implicitly.
-- [ ] The library exposes `manifest_from_compose`, `load_manifest` and `render` as the API the CLI and the site share.
+  - Open: `infinito-builder` is not on PyPI yet, the owner of the project publishes it. The built wheel installs and runs.
+- [x] `infinito-builder new` asks for the role name, the image with its tag, the HTTP port, the database (`postgres`, `mariadb`, `none`), the login (`oidc`, `ldap`, `none`) and the optional features (`email`, `redis`), writes `infinito-builder.yml` and renders the role.
+  - Held by `tests/release/test_release.py`: `test_the_wizard_asks_for_each_answer_writes_the_manifest_and_renders`
+- [x] `infinito-builder new --manifest <file>` renders from an existing manifest without prompting.
+  - Held by `tests/release/test_release.py`: `test_every_database_login_feature_and_kind_renders_without_a_prompt`
+- [x] `infinito-builder import <compose-file>` writes a manifest from a compose file: the service that publishes an HTTP port becomes the application, a `postgres` or `mariadb` service becomes the database selection, and volumes and environment of the application service carry over.
+  - Held by `tests/test_cases.py`: `test_each_case_gives_the_manifest_a_person_would_write`, and `tests/release/test_release.py`: `test_an_imported_compose_file_renders_once_the_missing_fields_are_filled`
+- [x] `infinito-builder import` lists every service it cannot map by name and never drops one silently.
+  - Held by `tests/test_cases.py`: `test_every_service_is_mapped_or_named`, `test_a_service_that_stands_twice_is_refused_and_not_dropped`, and `tests/test_cli.py`: `test_import_prints_every_service_it_cannot_map`
+- [x] A manifest with a role name outside `[a-z0-9-]`, an image without a tag, or a port outside 1 to 65535 stops before rendering with a message naming the field.
+  - Held by `tests/release/test_release.py`: `test_a_manifest_outside_the_rules_stops_before_rendering_and_names_the_field`
+- [x] `--core <tag>` renders with that core release, `--core <path>` with a local core checkout; without the option the latest core release tag is used.
+  - Held by `tests/test_releases.py`: `test_the_named_release_the_checkout_or_the_latest_release_renders`
+- [x] A fetched core tag is cached under the user cache directory and not fetched again.
+  - Held by `tests/test_releases.py`: `test_a_release_is_fetched_once_and_kept_in_the_cache_of_the_user`, `test_without_a_named_cache_folder_the_one_below_home_is_used`
+- [x] The role lands at `ansible/roles/web-app-cst-<name>/` below the target directory, and an existing role directory is only replaced with `--force`.
+  - Held by `tests/release/test_release.py`: `test_a_role_is_replaced_only_with_force`, and `tests/test_cli.py`: `test_the_default_target_is_the_current_directory`
+- [x] After rendering, the command prints the 046 inventory snippet for the role, with `source.url`, `source.version` and `source.path` filled from the target repository where Git knows them.
+  - Held by `tests/release/test_release.py`: `test_the_printed_snippet_names_the_address_the_tag_and_the_path`, and `tests/test_snippet.py`
+- [x] `infinito-builder check` places the role into a core checkout and runs core's `make test` there; no other command runs it implicitly.
+  - Held by `tests/test_check.py`: `test_the_core_gets_the_role_through_its_own_inventory_and_runs_its_tests`, `test_the_checkout_of_the_user_stays_as_it_is`, `test_the_copy_never_lies_in_the_checkout_of_the_user`, `test_no_other_command_runs_the_tests_of_the_core`
+- [x] The library exposes `manifest_from_compose`, `load_manifest` and `render` as the API the CLI and the site share.
+  - Held by `tests/test_api.py`: `test_library_command_and_site_give_the_same_role`, `test_library_and_command_import_the_same_manifest`
 
 ### Site
 
 - [ ] builder.infinito.nexus offers the wizard as a form with the same fields as the CLI and returns the rendered role, the manifest and the inventory snippet as one zip.
-- [ ] The site has no file upload.
+  - Open: the page does this, held by `tests/release/test_public.py`: `test_the_page_offers_every_field_of_the_core_and_its_nav`, `test_the_form_gives_the_role_the_manifest_and_the_snippet_as_one_zip`. What is missing is the address: the Production agent deploys the role.
+- [x] The site has no file upload.
+  - Held by `tests/test_web.py`: `test_get_shows_form_without_upload`, `test_rejects_upload_types_oversize_and_other_paths`
 - [ ] The site uses the shared translation stack: its strings live in `locale/<code>/LC_MESSAGES/<domain>.po`, are translated through core `make i18n-translate` and the `web-svc-translate` gateway, and every language of core `meta/languages.yml` is served under `/<code>/` with `html` `lang` and `dir` and `hreflang` links.
+  - Open: catalogs, addresses, `lang`, `dir` and `hreflang` are held by `tests/test_i18n.py`: `test_every_key_has_a_sound_entry_in_every_catalog`, `test_every_language_is_served_with_its_direction_and_hreflang`. Ten languages are filled without the gateway. Whoever operates a `web-svc-translate` fills the others with `make i18n-translate`.
 - [ ] The site uses only `--design-*` tokens for color, font, radius and spacing and defines none of its own.
+  - Open: `tests/test_site.py`: `test_every_style_takes_its_look_from_the_shared_tokens` holds this but for one colour. The text on the full sky takes `--cosmos-text`, as the core's own pages do. Design decides whether that stays.
 - [ ] The site links the CSS and SVG of `web-app-cst-brand`, shows the `builder blocks` motif and the shared icon sprite, and loads no icon font.
+  - Open: `tests/test_site.py`: `test_no_font_is_loaded` holds that no font is loaded. No test holds the links to the styles. The brand role is private, so its motif and its icon sprite could not be checked. Design does this with the role at hand.
 - [ ] Header and footer are rendered on the server, work without JavaScript, take their nav entries from the brand config, and keep one square avatar slot for the beaver.
+  - Open: `tests/test_site.py`: `test_the_page_works_without_javascript`, `test_the_header_holds_the_nav_entries_and_one_slot_for_the_avatar` hold all but two clauses. That the entries come from the brand config and that the slot is square shows only beside the private brand role. Design checks both there.
 - [ ] The site includes `cosmos.js` and `cosmos-sky` only while its cosmos service flag is on, contains no sky or starfield code, and clears its background only under `html[data-cosmos-mode=full]`.
+  - Open: `tests/test_site.py`: `test_the_sky_is_there_only_while_cosmos_is_on`, `test_the_background_is_cleared_only_under_the_full_sky` hold the page. That the flag of the role reaches the page needs a deploy beside the cosmos role. The Production agent does it.
 - [ ] Text and controls meet WCAG 2.2 AA contrast against `--cosmos-sky-top` and against the `web-svc-design` background.
+  - Open: measured in Chromium against the `web-svc-design` colours of v18.0.0, text has at least 6.93 and an edge of a field 3.38, in light and dark. No test keeps that, and the value of `--cosmos-sky-top` is not in the core. Design measures it with the cosmos role at hand.
 - [ ] The site runs as `web-app-cst-builder` from `ansible/roles/web-app-cst-builder/` in this repository, and that role was generated by `infinito-builder`.
+  - Open: the role is there and was generated from `infinito-builder.yml`, with its image added by hand. It runs once the owner has released `v0.1.0` and the Production agent has deployed it.
 
 ### Quality
 
-- [ ] Unit tests cover manifest validation, the compose import mapping including the list of unmapped services, and rendering against a local core checkout.
+- [x] Unit tests cover manifest validation, the compose import mapping including the list of unmapped services, and rendering against a local core checkout.
+  - Held by `tests/release/test_release.py`, `tests/test_cases.py` and `tests/test_compose.py`
 - [ ] CI renders a sample manifest against the latest core release, places the role into a core checkout and runs core's `make test` and `make lint` on it, limited to changes of the library or the sample.
+  - Open: `.github/workflows/core.yml` does this and is handed in as a patch of its own, a person with the right to change workflows pushes it and ticks this box after its first green run.

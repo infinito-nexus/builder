@@ -1,0 +1,7 @@
+services:
+  broker:
+    image: acme/broker:2
+    ports: ["1883:1883"]
+  home:
+    image: acme/home:2026.12
+    ports: ["8123:8123"]

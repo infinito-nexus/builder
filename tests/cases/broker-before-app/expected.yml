@@ -1,0 +1,10 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: home
+  image: acme/home:2026.12
+  port: 8123
+  volumes: []
+  environment: {}
+unmapped: [broker]

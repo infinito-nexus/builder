@@ -1,0 +1,9 @@
+manifest:
+  database: none
+  login: none
+  features: []
+  name: wiki
+  port: 80
+  volumes: []
+  environment: {PORT: "80"}
+unmapped: [files, "web image acme/wiki:@version@", "web environment HOST, names the service files"]

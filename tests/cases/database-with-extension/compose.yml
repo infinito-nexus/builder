@@ -1,0 +1,8 @@
+services:
+  photos:
+    image: acme/photos:${PHOTOS_VERSION:-release}
+    ports: ["2283:2283"]
+  cache:
+    image: docker.io/valkey/valkey:9@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  database:
+    image: ghcr.io/acme/postgres:19-vectorchord1.5.0

@@ -1,0 +1,14 @@
+manifest:
+  database: postgres
+  login: none
+  features: []
+  name: reader
+  image: acme/reader:2
+  port: 8080
+  volumes: []
+  environment: {BASE_URL: "https://reader.example/db/", RUN_MIGRATIONS: "1", REQUIRE_TOKEN: "true", SIGNING_PUBLIC_KEY: abc}
+unmapped:
+  - "reader environment DATABASE_URL, names the service db"
+  - "reader environment MIRROR_URL, holds a secret"
+  - "reader environment CONNECTION, names the service db"
+  - "reader environment SESSION_SECRET, holds a secret"

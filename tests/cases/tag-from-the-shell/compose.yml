@@ -1,0 +1,11 @@
+services:
+  flow:
+    image: acme/flow:${FLOW_VERSION}
+    ports: ["5678:5678"]
+    links: [store]
+    environment:
+      FLOW_DB_TYPE: postgresdb
+      FLOW_DB_HOST: store
+      FLOW_DB_PASSWORD: ${POSTGRES_PASSWORD}
+  store:
+    image: postgres:18

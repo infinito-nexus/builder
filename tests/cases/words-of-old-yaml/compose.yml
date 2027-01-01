@@ -1,0 +1,13 @@
+services:
+  files:
+    image: acme/files:1
+    ports:
+      - 22:22
+      - 8080:80
+    environment:
+      TLS: on
+      INDEX: no
+      UMASK: 022
+      RELEASE: 1.10
+      SINCE: 2026-01-01
+      DEBUG: false

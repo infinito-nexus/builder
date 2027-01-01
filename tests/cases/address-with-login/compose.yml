@@ -1,0 +1,15 @@
+services:
+  reader:
+    image: acme/reader:2
+    ports: ["8080:8080"]
+    environment:
+      DATABASE_URL: postgres://reader:pass@db/reader?sslmode=disable
+      MIRROR_URL: https://user:pass@mirror.example/feed
+      CONNECTION: Host=db;Database=reader;Password=pass
+      BASE_URL: https://reader.example/db/
+      RUN_MIGRATIONS: 1
+      REQUIRE_TOKEN: true
+      SESSION_SECRET: change-me
+      SIGNING_PUBLIC_KEY: abc
+  db:
+    image: postgres:18
