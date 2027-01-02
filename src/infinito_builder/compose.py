@@ -1,10 +1,10 @@
 import re
 
 from . import images
-from .environment import resolve, taken_over
-from .loading import ManifestError, mapping
+from .environment import has_secret_default, resolve, taken_over
+from .loading import ManifestError, escaped, mapping
 from .secret import holds_secret
-from .volumes import kept_path
+from .volumes import can_hold_login, kept_path
 
 REQUIRED = ("name", "description", "homepage", "license", "image", "port")
 MAPPED_KEYS = {"environment", "image", "ports", "volumes"}
@@ -65,13 +65,14 @@ def _service(body, name):
         ManifestError: one of them is something else, or the image is no
             text.
     """
-    service = {"ports": None, "volumes": None, "environment": None, "image": None, **mapping(body, f"services: {name}")}
+    where = f"services: {escaped(name)}"
+    service = {"ports": None, "volumes": None, "environment": None, "image": None, **mapping(body, where)}
     if not isinstance(service["image"], (str, type(None))):
-        raise ManifestError(f"services: {name}: image is no text")
+        raise ManifestError(f"{where}: image is no text")
     lists = {key: service[key] or [] for key in ("ports", "volumes", "environment")}
     for key, value in lists.items():
         if not isinstance(value, (list, dict) if key == "environment" else list):
-            raise ManifestError(f"services: {name}: {key} is not a list")
+            raise ManifestError(f"{where}: {key} is not a list")
     return {**service, **lists}
 
 
@@ -119,9 +120,9 @@ def _port_part(service):
 
 
 def _shown(entry, place):
-    text = str(entry)
-    known = holds_secret("", text if isinstance(entry, dict) else text.replace(":", " "))
-    return f"entry {place}" if known or "@" in text else entry
+    text, in_long_form = str(entry), isinstance(entry, dict)
+    known = holds_secret("", text if in_long_form else text.replace(":", " ")) or has_secret_default(text)
+    return f"entry {place}" if known or "@" in text or not in_long_form and can_hold_login(entry) else entry
 
 
 def _volume_part(service, folder):

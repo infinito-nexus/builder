@@ -10,6 +10,7 @@ from . import core, load_compose, load_manifest, manifest_from_compose, render
 from .check import check, roles, uncommitted
 from .compose import missing
 from .fields import applies, coerce, refused
+from .loading import escaped
 from .server import serve
 from .snippet import inventory_snippet
 
@@ -110,7 +111,7 @@ def cmd_import(args):
     if "name" not in manifest:
         print("no application service publishes a port", file=sys.stderr)
     for entry in unmapped:
-        print(f"unmapped: {entry}", file=sys.stderr)
+        print(f"unmapped: {escaped(entry)}", file=sys.stderr)
     if absent := missing(manifest):
         print(f"still required, add to {args.output} before `new`: {', '.join(absent)}", file=sys.stderr)
 
@@ -175,7 +176,7 @@ def main(argv=None):
     try:
         return args.func(args) or 0
     except (core.CoreError, subprocess.CalledProcessError, OSError, ValueError, yaml.YAMLError) as exc:
-        print(_told(exc), file=sys.stderr)
+        print(*map(escaped, str(_told(exc)).split("\n")), sep="\n", file=sys.stderr)
         return 2
     except RecursionError:
         print("the file is nested too deeply, flatten it", file=sys.stderr)

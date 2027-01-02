@@ -56,6 +56,14 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.rendered_by("--core", str(STAND_IN)), "checkout")
         self.assertEqual(self.rendered_by(), "v1.10.0")
 
+    def test_a_folder_named_like_a_release_is_reached_by_its_path_alone(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        shutil.copytree(STAND_IN, self.root / "v1.9.0")
+        self.assertEqual(self.rendered_by("--core", "v1.9.0"), "v1.9.0")
+        self.assertEqual(self.rendered_by("--core", "./v1.9.0"), "checkout")
+        self.assertEqual(core.resolve(Path("v1.9.0")), self.root / "v1.9.0")
+
     def test_a_release_is_fetched_once_and_kept_in_the_cache_of_the_user(self):
         self.assertEqual(self.rendered_by("--core", "v1.9.0"), "v1.9.0")
         kept = self.root / "cache/infinito-builder/core"

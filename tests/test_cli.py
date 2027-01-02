@@ -114,6 +114,58 @@ class CliTest(unittest.TestCase):
                     self.assertEqual((code, err.startswith(f"broken.yml, line {line}: {kind}")), (2, True), err)
                     self.assertNotIn("0a1b2c", err)
 
+    def test_a_key_that_stands_twice_is_shown_only_when_it_is_a_plain_name(self):
+        for key, shown in (("API_KEY=0a1b2c", "a key"), ("API_KEY 0a1b2c", "a key"), ("my-app_1.x", "my-app_1.x")):
+            with self.subTest(key=key):
+                (self.app / "twice.yml").write_text(f"{key}:\n{key}:\n")
+                self.assertEqual(self.run_cli("import", "twice.yml"), (2, f"twice.yml, line 1: {shown} stands twice\n"))
+
+    def test_a_value_that_does_not_fit_its_tag_is_never_shown(self):
+        for value in ("!!int 0a1b2c", "!!int ''", "!!float 0a1b2c", "!!bool 0a1b2c", "!!timestamp 0a1b2c"):
+            (self.app / "tag.yml").write_text(f"PASSWORD: {value}\n")
+            for command in (["import", "tag.yml"], ["new", "--core", str(self.core), "--manifest", "tag.yml"]):
+                with self.subTest(value=value, command=command[0]):
+                    self.assertEqual(self.run_cli(*command), (2, "tag.yml: holds a value that cannot be read\n"))
+
+    def test_import_shows_control_characters_escaped(self):
+        (self.app / "compose.yml").write_text('services: {"old\\e[2J\\r\\n\\x9b\\u202eü": null, 5: null}', encoding="utf-8")
+        _, err = self.run_cli("import", "compose.yml")
+        self.assertIn("unmapped: old\\x1b[2J\\r\\n\\x9b\\u202eü\nunmapped: 5\n", err)
+        (self.app / "compose.yml").write_text('services: {"old\\e[2J": 5}', encoding="utf-8")
+        code, err = self.run_cli("import", "compose.yml", "--force")
+        self.assertEqual((code, "old\\x1b[2J" in err, "\x1b" in err), (2, True, False), err)
+
+    def test_the_name_of_a_service_adds_no_line_to_an_error(self):
+        for body, told in (("5", "is not a mapping"), ("{image: [x]}", "image is no text"), ("{ports: 5}", "ports is not a list")):
+            (self.app / "compose.yml").write_text(f'services: {{"web\\nwrote it": {body}}}')
+            with self.subTest(body=body):
+                self.assertEqual(self.run_cli("import", "compose.yml"), (2, f"services: web\\nwrote it: {told}\n"))
+
+    def test_a_file_in_another_encoding_is_named_with_the_place(self):
+        for before in (2, 20000):
+            (self.app / "latin.yml").write_bytes(("#".ljust(before) + "ü\nservices: {}\n").encode("latin-1"))
+            code, err = self.run_cli("import", "latin.yml")
+            with self.subTest(before=before):
+                self.assertEqual((code, err.startswith("latin.yml: 'utf-8' codec"), f"position {before}:" in err), (2, True, True), err)
+
+    def test_a_file_that_takes_gigabytes_or_hours_to_read_is_refused(self):
+        levels = "".join(f"a{step}: &a{step} [{', '.join([f'*a{step - 1}'] * 10)}]\n" for step in range(1, 10))
+        long, nested = f"{'1:' * 5000}1", f"{'!!int [' * 60}xx{']' * 60}"
+        numbers = (f"a: !!int {long}\n", f"a: !!int {{=: '{long}'}}\n", f"a: {nested}\n")
+        for text in (f"a0: &a0 [x]\n{levels}", "a: &a [*a]\n", *numbers):
+            (self.app / "small.yml").write_text(text)
+            for command in (["import", "small.yml"], ["new", "--core", str(self.core), "--manifest", "small.yml"]):
+                with self.subTest(text=text[:12], command=command[0]):
+                    told = "small.yml, line 1: holds too much to read, use fewer aliases and shorter values\n"
+                    self.assertEqual(self.run_cli(*command), (2, told))
+
+    def test_a_compose_file_may_share_a_part_between_its_services(self):
+        (self.app / "shared.yml").write_text(
+            'x-app: &app {image: "acme/shop:1"}\nservices: {web: {<<: *app, ports: ["8080:80"]}, worker: {<<: *app}}\n'
+        )
+        self.assertEqual(self.run_cli("import", "shared.yml")[0], 0)
+        self.assertIn("image: acme/shop:1\n", (self.app / cli.MANIFEST).read_text())
+
     def test_the_wizard_makes_the_target_folder_before_it_asks(self):
         answers = ["shop", "8080", "", ""]
         self.assertEqual(self.run_cli("new", "--core", str(self.core), "--target", "a/b", answers=answers), (0, ""))

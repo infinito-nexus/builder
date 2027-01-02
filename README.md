@@ -27,6 +27,7 @@ infinito-builder check
 
 - a mount from the host that brings a file or a system folder or covers a system folder of the container
 - a mount from the host that is read-only, or whose source or target ends like the name of a file, such as `./data-1.2:/data`
+- a mount in the short form that can be an address with a login, such as `//shop:/…@store/files:/files` or `shop:/a@b`
 - a mount whose path in the container holds `{{`, `{%` or `{#`, which `new` and the page refuse too
 - a second port
 - an image without a tag, and the digest beside a tag
@@ -72,7 +73,7 @@ INFINITO_BUILDER_CORE=v18.0.0 INFINITO_BUILDER_PORT=8000 python -m infinito_buil
 
 The log names the kind of an error and its place in the code, never an address, a path or an answer of a visitor.
 
-`--core <tag>` renders with that core release, `--core <path>` with a local core checkout; without it the latest release is used. Fetched releases are cached under `~/.cache/infinito-builder/core/`, those of `check` under `~/.cache/infinito-builder/checkout/`. `v18.0.0` is the first release that holds the role skeleton; an older one is refused.
+`--core <tag>` renders with that core release, `--core <path>` with a local core checkout; without it the latest release is used. A text like `v18.0.0` is always the release; a folder of that name is reached by `./v18.0.0`. Fetched releases are cached under `~/.cache/infinito-builder/core/`, those of `check` under `~/.cache/infinito-builder/checkout/`. `v18.0.0` is the first release that holds the role skeleton; an older one is refused.
 
 ## Development
 

@@ -17,21 +17,51 @@ def _path(text):
     return resolve(text)
 
 
+def _short(entry):
+    """
+    Args:
+        entry: one entry of volumes in the short form.
+
+    Returns:
+        (source, target, options): its parts as resolved text, the source
+        None when a path stands alone.
+    """
+    source, *rest = _path(str(entry)).split(":")
+    return (source, rest[0], ",".join(rest[1:])) if rest else (None, source, "")
+
+
+def can_hold_login(entry):
+    """
+    Args:
+        entry: one entry of volumes in the short form.
+
+    Returns:
+        Whether its colons can be those of an address with a login, such as
+        //user:/password@host/files:/files.
+    """
+    source, target, options = _short(entry)
+    if re.search("[/@]", options):
+        return True
+    if target.startswith("//") or source is not None and source.startswith("//"):
+        return "@" in target
+    return source is not None and not source.startswith((".", "~", "/")) and bool(re.search("[^/]@", target))
+
+
 def _mount(entry):
     """
     Args:
         entry: one entry of volumes, in the short or the long form.
 
     Returns:
-        (source, target, read_only, kind): the paths as resolved text, and the
-        type of the long form, None in the short form.
+        (source, target, read_only, kind): the paths as resolved text, the
+        target empty when the entry can hold a login, and the type of the long
+        form, None in the short form.
     """
     if isinstance(entry, dict):
         source, target = (_path(str(entry.get(key) or "")) for key in ("source", "target"))
         return source, target, bool(entry.get("read_only")), entry.get("type")
-    parts = _path(str(entry)).split(":")
-    source, target = parts[:2] if len(parts) > 1 else ("", parts[0])
-    return source, target, "ro" in ",".join(parts[2:]).split(","), None
+    source, target, options = _short(entry)
+    return source or "", "" if can_hold_login(entry) else target, "ro" in options.split(","), None
 
 
 def _is_system(path):

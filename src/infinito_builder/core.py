@@ -130,17 +130,19 @@ def resolve(core=None, bring=None):
     """Return a core directory that holds the skeleton renderer.
 
     Args:
-        core: a local core checkout, a vX.Y.Z tag, or None for the latest tag.
+        core: the text of a vX.Y.Z tag, which goes before a folder of that
+            name, a local core checkout, as a Path always the folder, or None
+            for the latest tag.
         bring: the function that fetches a tag, None for the renderer alone.
     """
     bring = bring or fetch
     if core is None:
         return bring(latest_tag())
+    if isinstance(core, str) and TAG.fullmatch(core):
+        return bring(core)
     if core and Path(core).is_dir():
         return Path(core).resolve()
-    if not TAG.fullmatch(core):
-        raise CoreError(f"--core {core}: is neither a folder nor a vX.Y.Z tag")
-    return bring(core)
+    raise CoreError(f"--core {core}: is neither a folder nor a vX.Y.Z tag")
 
 
 def _run(core_path, *args, stdin=None):
