@@ -102,6 +102,10 @@ def cmd_new(args):
     print(inventory_snippet(role, target))
 
 
+def _escaped(text):
+    return "".join(sign if sign.isprintable() else sign.encode("unicode_escape").decode("ascii") for sign in str(text))
+
+
 def cmd_import(args):
     _free(Path(args.output), args.force)
     manifest, unmapped = manifest_from_compose(load_compose(args.compose), Path(args.compose).parent)
@@ -110,7 +114,7 @@ def cmd_import(args):
     if "name" not in manifest:
         print("no application service publishes a port", file=sys.stderr)
     for entry in unmapped:
-        print(f"unmapped: {entry}", file=sys.stderr)
+        print(f"unmapped: {_escaped(entry)}", file=sys.stderr)
     if absent := missing(manifest):
         print(f"still required, add to {args.output} before `new`: {', '.join(absent)}", file=sys.stderr)
 
@@ -175,7 +179,7 @@ def main(argv=None):
     try:
         return args.func(args) or 0
     except (core.CoreError, subprocess.CalledProcessError, OSError, ValueError, yaml.YAMLError) as exc:
-        print(_told(exc), file=sys.stderr)
+        print(*map(_escaped, str(_told(exc)).split("\n")), sep="\n", file=sys.stderr)
         return 2
     except RecursionError:
         print("the file is nested too deeply, flatten it", file=sys.stderr)

@@ -301,6 +301,19 @@ class ManifestFromComposeTest(unittest.TestCase):
                 manifest, unmapped = self.import_app(volumes=["data:/data", volume])
                 self.assertEqual((manifest["volumes"], unmapped), (["/data"], ["web volume entry 2"]))
 
+    def test_a_login_cut_at_the_wrong_colon_never_reaches_the_manifest(self):
+        for volume in ("//shop:/0a1b2c@store/files:/files", "//shop:/0a1b2c@store/files", "//shop:/0a1b2c/@store/files", "//shop:/0a:1b2c@store",
+                       "smb://shop:/0a1b2c@store/files:/files", "smb://0a1b2c@store/files", "shop:/0a1b2c@store/files",
+                       "${SHARE:-//shop:/0a1b2c@store/files}:/files"):
+            with self.subTest(volume=volume):
+                manifest, unmapped = self.import_app(volumes=["data:/data", volume])
+                self.assertEqual((manifest["volumes"], unmapped), (["/data"], ["web volume entry 2"]))
+
+    def test_a_folder_with_an_at_sign_becomes_a_volume(self):
+        volumes = ["./data/@scope:/srv/@scope", "./home:/srv/shop@home:rw,z", "/srv/web:/srv/web@1", "modules:/app/node_modules/@acme", "/srv/a@b"]
+        manifest, unmapped = self.import_app(volumes=volumes)
+        self.assertEqual((manifest["volumes"], unmapped), (["/srv/@scope", "/srv/shop@home", "/srv/web@1", "/app/node_modules/@acme", "/srv/a@b"], []))
+
     def test_a_setting_beside_a_secret_carries_over(self):
         settings = {"PASSWORD_RESET_ENABLED": "1", "DISABLE_PASSWORD_AUTH": "0", "SMTP_AUTH": "login", "LDAP_AUTH": "simple", "MAX_TOKENS": "4096",
                     "OIDC_TOKEN_ENDPOINT": "https://sso.example.org/token", "SSL_KEY": "/certs/key.pem", "DB_PASSWORD": "/run/secrets/db",

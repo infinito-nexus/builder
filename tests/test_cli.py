@@ -114,6 +114,32 @@ class CliTest(unittest.TestCase):
                     self.assertEqual((code, err.startswith(f"broken.yml, line {line}: {kind}")), (2, True), err)
                     self.assertNotIn("0a1b2c", err)
 
+    def test_a_key_that_stands_twice_is_shown_only_when_it_is_a_plain_name(self):
+        for key, shown in (("API_KEY=0a1b2c", "a key"), ("API_KEY 0a1b2c", "a key"), ("my-app_1.x", "my-app_1.x")):
+            with self.subTest(key=key):
+                (self.app / "twice.yml").write_text(f"{key}:\n{key}:\n")
+                self.assertEqual(self.run_cli("import", "twice.yml"), (2, f"twice.yml, line 1: {shown} stands twice\n"))
+
+    def test_a_value_that_does_not_fit_its_tag_is_never_shown(self):
+        for value in ("!!int 0a1b2c", "!!int ''", "!!float 0a1b2c", "!!bool 0a1b2c", "!!timestamp 0a1b2c"):
+            (self.app / "tag.yml").write_text(f"PASSWORD: {value}\n")
+            for command in (["import", "tag.yml"], ["new", "--core", str(self.core), "--manifest", "tag.yml"]):
+                with self.subTest(value=value, command=command[0]):
+                    self.assertEqual(self.run_cli(*command), (2, "tag.yml: holds a value that cannot be read\n"))
+
+    def test_import_shows_control_characters_escaped(self):
+        (self.app / "compose.yml").write_text('services: {"old\\e[2J\\r\\n\\x9b\\u202eü": null, 5: null}', encoding="utf-8")
+        _, err = self.run_cli("import", "compose.yml")
+        self.assertIn("unmapped: old\\x1b[2J\\r\\n\\x9b\\u202eü\nunmapped: 5\n", err)
+        (self.app / "compose.yml").write_text('services: {"old\\e[2J": 5}', encoding="utf-8")
+        code, err = self.run_cli("import", "compose.yml", "--force")
+        self.assertEqual((code, "old\\x1b[2J" in err, "\x1b" in err), (2, True, False), err)
+
+    def test_a_file_in_another_encoding_is_named_with_the_place(self):
+        (self.app / "latin.yml").write_bytes("# ü\nservices: {}\n".encode("latin-1"))
+        code, err = self.run_cli("import", "latin.yml")
+        self.assertEqual((code, err.startswith("latin.yml: 'utf-8' codec"), "position 2" in err), (2, True, True), err)
+
     def test_the_wizard_makes_the_target_folder_before_it_asks(self):
         answers = ["shop", "8080", "", ""]
         self.assertEqual(self.run_cli("new", "--core", str(self.core), "--target", "a/b", answers=answers), (0, ""))

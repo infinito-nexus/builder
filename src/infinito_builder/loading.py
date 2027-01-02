@@ -5,6 +5,7 @@ import yaml
 
 RETYPED = {f"tag:yaml.org,2002:{kind}" for kind in ("bool", "int", "float", "timestamp")}
 MERGE = "tag:yaml.org,2002:merge"
+PLAIN_KEY = re.compile("[A-Za-z0-9_.-]+")
 
 
 class ManifestError(ValueError):
@@ -26,7 +27,8 @@ class ComposeLoader(yaml.SafeLoader):
         names = [key.value for key, _ in node.value if isinstance(key, yaml.ScalarNode) and key.tag != MERGE]
         for key, _ in node.value:
             if key.tag != MERGE and names.count(key.value) > 1:
-                raise yaml.composer.ComposerError(None, None, f"{key.value} stands twice", key.start_mark)
+                shown = key.value if PLAIN_KEY.fullmatch(key.value) else "a key"
+                raise yaml.composer.ComposerError(None, None, f"{shown} stands twice", key.start_mark)
         return node
 
 
@@ -58,7 +60,13 @@ def mapping(value, where):
 
 def _load(path, loader):
     with Path(path).open(encoding="utf-8") as stream:
-        return mapping(loader(stream).get_single_data(), path)
+        try:
+            value = loader(stream).get_single_data()
+        except UnicodeDecodeError as exc:
+            raise ManifestError(f"{path}: {exc}") from None
+        except (ValueError, LookupError, AttributeError):
+            raise ManifestError(f"{path}: holds a value that cannot be read") from None
+    return mapping(value, path)
 
 
 def load_manifest(path):
@@ -67,7 +75,8 @@ def load_manifest(path):
         path: a YAML file that holds a mapping.
 
     Raises:
-        ManifestError: the file holds something else.
+        ManifestError: the file holds something else, or a value that does
+            not fit its tag.
     """
     return _load(path, yaml.SafeLoader)
 
@@ -78,6 +87,7 @@ def load_compose(path):
         path: a compose file.
 
     Raises:
-        ManifestError: the file holds no mapping.
+        ManifestError: the file holds no mapping, or a value that does not
+            fit its tag.
     """
     return _load(path, ComposeLoader)

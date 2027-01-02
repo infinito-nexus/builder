@@ -17,21 +17,43 @@ def _path(text):
     return resolve(text)
 
 
+def _can_hold_login(source, target, options):
+    """
+    Args:
+        source: what stands before the first colon of the short form.
+        target: what stands between the first and the second colon.
+        options: what stands behind the second colon.
+
+    Returns:
+        Whether the colons can be those of an address with a login, such as
+        //user:/password@host/files:/files.
+    """
+    if re.search("[/@]", options):
+        return True
+    if source.startswith("//") or target.startswith("//"):
+        return "@" in target
+    return not source.startswith((".", "~", "/")) and bool(re.search("[^/]@", target))
+
+
 def _mount(entry):
     """
     Args:
         entry: one entry of volumes, in the short or the long form.
 
     Returns:
-        (source, target, read_only, kind): the paths as resolved text, and the
-        type of the long form, None in the short form.
+        (source, target, read_only, kind): the paths as resolved text, the
+        target empty when the entry can hold a login, and the type of the long
+        form, None in the short form.
     """
     if isinstance(entry, dict):
         source, target = (_path(str(entry.get(key) or "")) for key in ("source", "target"))
         return source, target, bool(entry.get("read_only")), entry.get("type")
     parts = _path(str(entry)).split(":")
+    if len(parts) == 1 and not parts[0].startswith("//"):
+        return "", parts[0], False, None
     source, target = parts[:2] if len(parts) > 1 else ("", parts[0])
-    return source, target, "ro" in ",".join(parts[2:]).split(","), None
+    options = ",".join(parts[2:])
+    return source, "" if _can_hold_login(source, target, options) else target, "ro" in options.split(","), None
 
 
 def _is_system(path):
