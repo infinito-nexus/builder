@@ -62,6 +62,7 @@ class ReleaseTest(unittest.TestCase):
         shutil.copytree(STAND_IN, self.root / "v1.9.0")
         self.assertEqual(self.rendered_by("--core", "v1.9.0"), "v1.9.0")
         self.assertEqual(self.rendered_by("--core", "./v1.9.0"), "checkout")
+        self.assertEqual(core.resolve(Path("v1.9.0")), self.root / "v1.9.0")
 
     def test_a_release_is_fetched_once_and_kept_in_the_cache_of_the_user(self):
         self.assertEqual(self.rendered_by("--core", "v1.9.0"), "v1.9.0")

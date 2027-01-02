@@ -17,22 +17,34 @@ def _path(text):
     return resolve(text)
 
 
-def _can_hold_login(source, target, options):
+def _short(entry):
     """
     Args:
-        source: what stands before the first colon of the short form.
-        target: what stands between the first and the second colon.
-        options: what stands behind the second colon.
+        entry: one entry of volumes in the short form.
 
     Returns:
-        Whether the colons can be those of an address with a login, such as
+        (source, target, options): its parts as resolved text, the source
+        None when a path stands alone.
+    """
+    source, *rest = _path(str(entry)).split(":")
+    return (source, rest[0], ",".join(rest[1:])) if rest else (None, source, "")
+
+
+def can_hold_login(entry):
+    """
+    Args:
+        entry: one entry of volumes in the short form.
+
+    Returns:
+        Whether its colons can be those of an address with a login, such as
         //user:/password@host/files:/files.
     """
+    source, target, options = _short(entry)
     if re.search("[/@]", options):
         return True
-    if source.startswith("//") or target.startswith("//"):
+    if target.startswith("//") or source is not None and source.startswith("//"):
         return "@" in target
-    return not source.startswith((".", "~", "/")) and bool(re.search("[^/]@", target))
+    return source is not None and not source.startswith((".", "~", "/")) and bool(re.search("[^/]@", target))
 
 
 def _mount(entry):
@@ -48,12 +60,8 @@ def _mount(entry):
     if isinstance(entry, dict):
         source, target = (_path(str(entry.get(key) or "")) for key in ("source", "target"))
         return source, target, bool(entry.get("read_only")), entry.get("type")
-    parts = _path(str(entry)).split(":")
-    if len(parts) == 1 and not parts[0].startswith("//"):
-        return "", parts[0], False, None
-    source, target = parts[:2] if len(parts) > 1 else ("", parts[0])
-    options = ",".join(parts[2:])
-    return source, "" if _can_hold_login(source, target, options) else target, "ro" in options.split(","), None
+    source, target, options = _short(entry)
+    return source or "", "" if can_hold_login(entry) else target, "ro" in options.split(","), None
 
 
 def _is_system(path):

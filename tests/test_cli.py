@@ -135,10 +135,36 @@ class CliTest(unittest.TestCase):
         code, err = self.run_cli("import", "compose.yml", "--force")
         self.assertEqual((code, "old\\x1b[2J" in err, "\x1b" in err), (2, True, False), err)
 
+    def test_the_name_of_a_service_adds_no_line_to_an_error(self):
+        for body, told in (("5", "is not a mapping"), ("{image: [x]}", "image is no text"), ("{ports: 5}", "ports is not a list")):
+            (self.app / "compose.yml").write_text(f'services: {{"web\\nwrote it": {body}}}')
+            with self.subTest(body=body):
+                self.assertEqual(self.run_cli("import", "compose.yml"), (2, f"services: web\\nwrote it: {told}\n"))
+
     def test_a_file_in_another_encoding_is_named_with_the_place(self):
-        (self.app / "latin.yml").write_bytes("# ü\nservices: {}\n".encode("latin-1"))
-        code, err = self.run_cli("import", "latin.yml")
-        self.assertEqual((code, err.startswith("latin.yml: 'utf-8' codec"), "position 2" in err), (2, True, True), err)
+        for before in (2, 20000):
+            (self.app / "latin.yml").write_bytes(("#".ljust(before) + "ü\nservices: {}\n").encode("latin-1"))
+            code, err = self.run_cli("import", "latin.yml")
+            with self.subTest(before=before):
+                self.assertEqual((code, err.startswith("latin.yml: 'utf-8' codec"), f"position {before}:" in err), (2, True, True), err)
+
+    def test_a_file_that_takes_gigabytes_or_hours_to_read_is_refused(self):
+        levels = "".join(f"a{step}: &a{step} [{', '.join([f'*a{step - 1}'] * 10)}]\n" for step in range(1, 10))
+        long, nested = f"{'1:' * 5000}1", f"{'!!int [' * 60}xx{']' * 60}"
+        numbers = (f"a: !!int {long}\n", f"a: !!int {{=: '{long}'}}\n", f"a: {nested}\n")
+        for text in (f"a0: &a0 [x]\n{levels}", "a: &a [*a]\n", *numbers):
+            (self.app / "small.yml").write_text(text)
+            for command in (["import", "small.yml"], ["new", "--core", str(self.core), "--manifest", "small.yml"]):
+                with self.subTest(text=text[:12], command=command[0]):
+                    told = "small.yml, line 1: holds too much to read, use fewer aliases and shorter values\n"
+                    self.assertEqual(self.run_cli(*command), (2, told))
+
+    def test_a_compose_file_may_share_a_part_between_its_services(self):
+        (self.app / "shared.yml").write_text(
+            'x-app: &app {image: "acme/shop:1"}\nservices: {web: {<<: *app, ports: ["8080:80"]}, worker: {<<: *app}}\n'
+        )
+        self.assertEqual(self.run_cli("import", "shared.yml")[0], 0)
+        self.assertIn("image: acme/shop:1\n", (self.app / cli.MANIFEST).read_text())
 
     def test_the_wizard_makes_the_target_folder_before_it_asks(self):
         answers = ["shop", "8080", "", ""]

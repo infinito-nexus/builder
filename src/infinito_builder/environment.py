@@ -96,6 +96,18 @@ def _strange(key, value):
     return None if value is None or isinstance(value, PLAIN) else f"{key}, is no text"
 
 
+def has_secret_default(text):
+    """
+    Args:
+        text: a compose value.
+
+    Returns:
+        Whether the default of a ${NAME:-default} is a secret by the name it
+        stands under.
+    """
+    return any(holds_secret(*pair) for part in text.split("$$") for pair in _defaults(part))
+
+
 def _hidden(key, text):
     """
     Args:
@@ -104,10 +116,9 @@ def _hidden(key, text):
 
     Returns:
         The line that names the variable as left out when such a default is
-        a secret by the name it stands under, else None.
+        a secret, else None.
     """
-    pairs = [pair for part in text.split("$$") for pair in _defaults(part)]
-    return f"{key}, holds a secret" if any(holds_secret(*pair) for pair in pairs) else None
+    return f"{key}, holds a secret" if has_secret_default(text) else None
 
 
 def _value(text):

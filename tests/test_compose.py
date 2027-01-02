@@ -296,7 +296,8 @@ class ManifestFromComposeTest(unittest.TestCase):
     def test_a_login_in_a_mount_is_never_shown(self):
         for volume in ("//shop:0a1b2c@store/files:/etc/files", {"type": "cifs", "source": "//shop:0a1b2c@store/files", "target": "/files"},
                        {"type": "cifs", "source": "//store/files", "target": "/files", "o": "username=shop,password=0a1b2c"},
-                       "//store/files:/files:ro,username=shop,password=0a1b2c", "API_KEY=0a1b2c"):
+                       "//store/files:/files:ro,username=shop,password=0a1b2c", "API_KEY=0a1b2c", "files:/files:${ADMIN_PASSWORD:-0a1b/2c}",
+                       "files:/files:0a1b/2c", "files:${ADMIN_PASSWORD:-0a1b2c}"):
             with self.subTest(volume=volume):
                 manifest, unmapped = self.import_app(volumes=["data:/data", volume])
                 self.assertEqual((manifest["volumes"], unmapped), (["/data"], ["web volume entry 2"]))
